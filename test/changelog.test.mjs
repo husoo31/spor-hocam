@@ -24,16 +24,21 @@ let git = true; try { execSync('git rev-parse --git-dir', { cwd: root, stdio: 'i
 if (git) {
   const all = L.flatMap(r => r.commits || []);
   const bad = [];
+  // Windows'ta TZ ortam değişkeni git tarafından yok sayılıyor; yerel saat zaten Türkiye saati.
+  const gitEnv = process.platform === 'win32' ? process.env : { ...process.env, TZ: 'Europe/Istanbul' };
   for (const [h, dt] of all) {
     try {
-      const out = execSync(`git log -1 --format=%ad --date=format-local:'%Y-%m-%d %H:%M' ${h}`, { cwd: root, env: { ...process.env, TZ: 'Europe/Istanbul' } }).toString().trim();
+      const out = execSync(`git log -1 --format=%ad --date=format-local:%Y-%m-%dT%H:%M ${h}`, { cwd: root, env: gitEnv }).toString().trim().replace('T', ' ');
       if (out !== dt) bad.push(`${h}: kayıtta ${dt}, git'te ${out}`);
     } catch (e) { bad.push(h + ' bulunamadı'); }
   }
   ok(!bad.length, `${all.length} commit hash'i ve saati git geçmişiyle birebir uyuşuyor` + (bad.length ? ': ' + bad.join('; ') : ''));
   // son sürümün kendi commit'i hash'ini bilemez; son sürümün saatinden sonraki commit'ler bir sonraki sürüme kalır
   const seen = [...new Set(all.map(c => c[0]))], last = L[L.length - 1].d;
-  const rows = execSync(`git log --no-merges --format='%h|%ad' --date=format-local:'%Y-%m-%d %H:%M'`, { cwd: root, env: { ...process.env, TZ: 'Europe/Istanbul' } }).toString().trim().split('\n').map(x => x.split('|'));
+  const rows = execSync(`git log --no-merges --format=%h%x1f%ad%x1f%s --date=format-local:%Y-%m-%dT%H:%M`, { cwd: root, env: gitEnv }).toString().trim().split('\n')
+    .map(x => x.split('\x1f'))
+    .filter(([, , s]) => !/^(Sürüm|Surum) notlari/.test(s)) // sürüm notu commit'leri ayrıca listelenmez
+    .map(([h, d]) => [h, d.replace('T', ' ')]);
   const missing = rows.filter(([h, d]) => d < last && !seen.some(s => h.startsWith(s))).map(x => x[0]);
   ok(missing.length === 0, 'merge dışındaki hiçbir commit sürüm notlarında atlanmamış' + (missing.length ? ': ' + missing.join(', ') : ''));
 }
