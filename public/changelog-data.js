@@ -164,4 +164,10 @@ window.CHANGELOG = [
       ['iyi', 'Sohbet kapalıyken uygulama sunucuya hiç sohbet isteği göndermez. Anahtar veritabanına yazıldığı için sunucu yeniden başlasa bile kapalı kalır; istersen CHAT_ENABLED=false ile sunucuyu kapalı da başlatabilirsin.'],
       ['iyi', 'Diğer yapay zekâ özellikleri —koç yorumu, takviye ve etiket okuma— sohbet kapatılsa da çalışmaya devam eder.']],
     commits: [['113916d', '2026-11-15 18:30', 'Yonetim panelinden sohbeti acip kapatma (v0.28)']] },
+  { v: 'v0.29', d: '2026-12-08 22:02', title: 'Yeni tasarım ve form kareleri', items: [
+      ['iyi', 'Arayüz baştan tasarlandı: sakin premium görünüm, Geist tipografi, yumuşak katmanlar, tek vurgu rengi; açık ve koyu tema birlikte yenilendi.'],
+      ['yeni', 'Bugün ekranına kalori halkası geldi; kalan kalori, hedefin yüzdesiyle birlikte tek bakışta görünüyor. Sekme geçişlerinde kayan gösterge ve kademeli kart girişi var; hareket azaltma tercihine saygı duyuluyor.'],
+      ['yeni', 'Form çekme: kamerayla kısa kayıt sırasında hareketin eşit aralıklı kareleri otomatik seçilip mesaja ekleniyor; video işlenmiyor.'],
+      ['iyi', 'Çoklu fotoğraflı mesajlarda model kareleri tek bir hareketin parçaları olarak değerlendirip duruş, eklem hizalaması ve tempo üzerinden form yorumu yapıyor.']],
+    commits: [['c866d38', '2026-12-08 22:02', 'Yeni tasarim sistemi, form kareleri ve coklu gorsel analizi (v0.29)']] },
 ];
