@@ -1466,19 +1466,20 @@ function rirStats(n,off){
   const v=[];for(let i=0;i<n;i++){const L=liftOf(addDays(TODAY,-(off||0)-i));if(L&&L.ex)L.ex.forEach(e=>{if(e.rir!==undefined&&e.rir!==''&&e.rir!==null&&liftDone({ex:[e]}))v.push(num(e.rir))})}
   return {n:v.length,avg:v.length?v.reduce((a,b)=>a+b,0)/v.length:null};
 }
-function weekStats(off){
-  const days=Array.from({length:7},(_,i)=>addDays(TODAY,-(off*7+6-i)));
-  const lg=days.filter(d=>(getDayRO(d).meals||[]).length),n=lg.length,sum=k=>lg.reduce((a,d)=>a+totals(d)[k],0);
+function periodStats(n,off){
+  const days=Array.from({length:n},(_,i)=>addDays(TODAY,-((off||0)*n+n-1-i)));
+  const lg=days.filter(d=>(getDayRO(d).meals||[]).length),loggedN=lg.length,sum=k=>lg.reduce((a,d)=>a+totals(d)[k],0);
   const sl=days.map(d=>(SL[d]||{}).asleep).filter(v=>v>0),rd=days.map(d=>readyOf(d)).filter(Boolean).map(x=>x.score);
   const cd=days.flatMap(d=>getDayRO(d).cardio||[]),wp=days.map(d=>({d,v:num(getDayRO(d).weight)})).filter(x=>x.v>0);
-  return {n,kcal:n?sum('kcal')/n:null,protein:n?sum('protein')/n:null,sess:days.filter(d=>liftDone(liftOf(d))).length,
+  return {n:loggedN,kcal:loggedN?sum('kcal')/loggedN:null,protein:loggedN?sum('protein')/loggedN:null,sess:days.filter(d=>liftDone(liftOf(d))).length,
     sleep:sl.length?sl.reduce((a,b)=>a+b,0)/sl.length:null,ready:rd.length?rd.reduce((a,b)=>a+b,0)/rd.length:null,
     cMin:cd.reduce((a,x)=>a+num(x.min),0),cKm:cd.reduce((a,x)=>a+num(x.km),0),cKcal:cd.reduce((a,x)=>a+num(x.kcal),0),cN:cd.length,wChange:wp.length>=2?wp[wp.length-1].v-wp[0].v:null};
 }
+function weekStats(off){return periodStats(7,off)}
 const dlt=(a,b,u,inv)=>{if(a===null||b===null||a===undefined||b===undefined)return '';const x=a-b;if(Math.abs(x)<(u==='%'?1:0.05)&&u!=='%')return '';const up=x>0;const good=inv?!up:up;return `<span class="small" style="color:${good?'var(--fat)':'var(--bad)'}">${up?'▲':'▼'} ${String(r1(Math.abs(x))).replace('.',',')}${u||''}</span>`};
-function weeklySummary(){
+function weeklySummary(n=7){
   if(!window.ATH)return '';
-  const a=weekStats(0),b=weekStats(1);
+  const a=periodStats(n,0),b=periodStats(n,1);
   if(!a.n&&!a.sess&&!a.cN&&a.ready===null&&a.sleep===null)return '';
   const w=num(S.profile.weight)||num((weightPts(60).slice(-1)[0]||{}).v),fm=x=>x===null||x===undefined?'–':String(r1(x)).replace('.',',');
   const tile=(l,v,u,dl)=>`<div class="card" style="margin:0"><div class="mut small">${l}</div><div class="num" style="font-size:24px;font-weight:700">${v}<span class="mut small"> ${u}</span></div><div>${dl||'&nbsp;'}</div></div>`;
@@ -1490,17 +1491,17 @@ function weeklySummary(){
   if(a.sleep!==null&&a.sleep<7*60)say.push(`Uyku ortalaman ${fmtDur(a.sleep)}; toparlanma için 7–9 saati hedefle.`);
   if(a.ready!==null&&a.ready<55)say.push(`Hazır oluş ortalaman ${r0(a.ready)}/100 — bu hafta yük ya da uykuyu gözden geçir.`);
   if(a.cN)say.push(`Kardiyo: ${a.cN} seans, ${r0(a.cMin)} dk${a.cKm?`, ${fm(a.cKm)} km`:''}${a.cKcal?`, ≈ ${r0(a.cKcal)} kcal`:''} (kardiyo kalorisi günlük net kaloriye eklenmez).`);
-  return `<h2 style="margin-top:0">Haftalık özet</h2><div class="mut small" style="margin:-6px 0 8px">Son 7 gün · okların yanı önceki 7 güne göre fark</div>
+  return `<h2 style="margin-top:0">Dönem özeti</h2><div class="mut small" style="margin:-6px 0 8px">Son ${n} gün · okların yanı önceki ${n} güne göre fark</div>
     <div class="grid2">${tile('Ort. kalori',a.kcal===null?'–':r0(a.kcal),'kcal',dlt(a.kcal,b.kcal,'',true))}${tile('Ort. protein',a.protein===null?'–':r0(a.protein),'g',dlt(a.protein,b.protein,''))}
     ${tile('Antrenman',a.sess,'gün',dlt(a.sess,b.sess,''))}${tile('Uyku',a.sleep===null?'–':fmtDur(a.sleep),'',a.sleep!==null&&b.sleep!==null?dlt(a.sleep/60,b.sleep/60,' sa'):'')}
     ${tile('Hazır oluş',a.ready===null?'–':r0(a.ready),'/100',dlt(a.ready,b.ready,''))}${tile('Kilo değişimi',a.wChange===null?'–':(a.wChange>0?'+':'')+fm(a.wChange),'kg','')}</div>
     ${say.length?`<div class="card" style="margin-top:12px"><h3>Bu hafta</h3>${say.map(t=>`<p class="small" style="margin:6px 0 0">• ${esc(t)}</p>`).join('')}</div>`:''}`;
 }
-function readinessChart(){
+function readinessChart(n=14){
   if(!window.ATH)return '';
-  const rd=Array.from({length:14},(_,i)=>addDays(TODAY,-(13-i))).map(d=>({d,s:(readyOf(d)||{}).score||0}));
+  const rd=Array.from({length:n},(_,i)=>addDays(TODAY,-(n-1-i))).map(d=>({d,s:(readyOf(d)||{}).score||0}));
   if(rd.filter(x=>x.s).length<2)return '';
-  return `<div class="card"><h3>🔋 Hazır oluş (14 gün)</h3>${barChart(rd.map(x=>x.s),rd.map(x=>dshort(x.d)),75,'var(--fat)')}<p class="note">Sabah kontrolü ve (varsa) Apple Sağlık uykusundan. 75 üstü yüklenmeye hazır, 55 altı hafifletme zamanı.</p></div>`;
+  return `<div class="card"><h3>🔋 Hazır oluş (${n} gün)</h3>${barChart(rd.map(x=>x.s),rd.map(x=>dshort(x.d)),75,'var(--fat)')}<p class="note">Sabah kontrolü ve (varsa) Apple Sağlık uykusundan. 75 üstü yüklenmeye hazır, 55 altı hafifletme zamanı.</p></div>`;
 }
 function trainWeeksStreak(){let c=0;for(let w=0;w<20;w++){let s=0;for(let i=0;i<7;i++)if(liftDone(liftOf(addDays(TODAY,-(w*7+i)))))s++;if(s>=2)c++;else break}return c}
 function rirDeloadCard(){
@@ -1584,13 +1585,13 @@ function photosCard(){
       <div class="grid2" style="margin-top:6px"><img src="${c.a.url}" alt="${c.p} ilk fotoğraf" style="width:100%;border-radius:10px"><img src="${c.b.url}" alt="${c.p} son fotoğraf" style="width:100%;border-radius:10px"></div></div>`).join('')}
     ${L.length?`<div class="thumbs" style="margin-top:12px">${L.map(x=>`<div class="thumb"><img src="${x.url}" alt="${x.pose} ${esc(x.d)}"><span class="small" style="position:absolute;left:4px;bottom:4px;background:rgba(0,0,0,.6);color:#fff;padding:1px 6px;border-radius:8px">${x.pose} · ${esc(dshort(x.d))}</span><button data-a="photodel" data-id="${x.id}" aria-label="Fotoğrafı sil">✕</button></div>`).join('')}</div>`:''}</div>`;
 }
-function cardioStatsCard(){
-  const a=weekStats(0),rd=Array.from({length:14},(_,i)=>addDays(TODAY,-(13-i)));
+function cardioStatsCard(n=14){
+  const a=periodStats(n,0),rd=Array.from({length:n},(_,i)=>addDays(TODAY,-(n-1-i)));
   const mins=rd.map(d=>(getDayRO(d).cardio||[]).reduce((s,x)=>s+num(x.min),0));
   if(!mins.some(v=>v>0))return '';
   const all=rd.flatMap(d=>getDayRO(d).cardio||[]),by={};all.forEach(x=>{by[x.t]=(by[x.t]||0)+num(x.min)});
-  return `<div class="card"><h3>🏃 Kardiyo (14 gün)</h3>${barChart(mins.map(v=>r0(v)),rd.map(d=>dshort(d)),0,'var(--water)')}
-    <div class="mut small" style="margin-top:6px">Bu hafta: <b class="num" style="color:var(--ink)">${a.cN}</b> seans · <b class="num" style="color:var(--ink)">${r0(a.cMin)}</b> dk${a.cKm?` · <b class="num" style="color:var(--ink)">${String(r1(a.cKm)).replace('.',',')}</b> km`:''}${a.cKcal?` · ≈ <b class="num" style="color:var(--ink)">${r0(a.cKcal)}</b> kcal`:''}</div>
+  return `<div class="card"><h3>🏃 Kardiyo (${n} gün)</h3>${barChart(mins.map(v=>r0(v)),rd.map(d=>dshort(d)),0,'var(--water)')}
+    <div class="mut small" style="margin-top:6px">Seçili dönem: <b class="num" style="color:var(--ink)">${a.cN}</b> seans · <b class="num" style="color:var(--ink)">${r0(a.cMin)}</b> dk${a.cKm?` · <b class="num" style="color:var(--ink)">${String(r1(a.cKm)).replace('.',',')}</b> km`:''}${a.cKcal?` · ≈ <b class="num" style="color:var(--ink)">${r0(a.cKcal)}</b> kcal`:''}</div>
     <div style="margin-top:6px">${Object.entries(by).map(([t,m])=>`<span class="chip">${esc(t)} <b class="num">${r0(m)} dk</b></span>`).join('')}${(()=>{const v=all.map(x=>num(x.incline)).filter(x=>x>0);return v.length?`<span class="chip">Ortalama eğim <b class="num">%${String(r1(v.reduce((a,b)=>a+b,0)/v.length)).replace('.',',')}</b></span>`:''})()}</div>
     <p class="note">Sağlık Kurumları yetişkinlere haftada en az 150 dk orta şiddette kardiyo önerir. Kardiyo kalorisi yalnızca burada ve koç yorumunda görünür; en üstteki kalori hesabına/net kaloriye eklenmez (Apple Sağlık aktif enerjisiyle çakışmasın diye).</p></div>`;
 }
@@ -1738,6 +1739,8 @@ function sleepCard(d){
 function viewToday(){
   const g=S.goals,d=V.date,t=totals(d),st=suppTotals(d),day=getDayRO(d),meals=day.meals||[];
   const burn=burnOf(d),bd=HB[d]||{},net=t.kcal-burn,left=g.kcal-net,over=left<0,deficit=g.tdee?g.tdee+burn-t.kcal:null,pct=g.kcal?Math.max(0,Math.min(100,Math.round(net/g.kcal*100))):0;
+  // 0% mavi, hedefe yaklaştıkça sarı, %100'de kırmızı: halka doluluğu ve renk aynı veriyi anlatır.
+  const ringColor=`hsl(${Math.round(210-pct*2.1)} 82% 52%)`;
   let h=dayNav();
   h+=remBanner(d);
   if(V.undo)h+=`<div class="undo"><span>Silindi: ${esc(V.undo.m.name)}</span><button data-a="mundo">Geri al</button></div>`;
@@ -1750,7 +1753,7 @@ function viewToday(){
           <div class="mut small">${over?'Hedefi aştın':'Kalan kalori'}</div>
           <div class="big num ${over?'over':''}">${Math.abs(r0(left)).toLocaleString('tr-TR')}<span class="unit">kcal</span></div>
         </div>
-        <div class="hring${over?' over':''}" style="--p:${pct}" role="img" aria-label="Günlük kalori hedefinin yüzde ${pct} kadarı">
+        <div class="hring${over?' over':''}" style="--p:${pct};--ring-color:${ringColor}" role="img" aria-label="Günlük kalori hedefinin yüzde ${pct} kadarı">
           <svg viewBox="0 0 48 48" aria-hidden="true"><circle class="rbg" cx="24" cy="24" r="20"></circle><circle class="rfg" cx="24" cy="24" r="20"></circle></svg>
           <span class="rp"><b class="num">${pct}</b><i>%</i></span>
         </div>
@@ -2288,7 +2291,7 @@ function viewStats(){
   const g=S.goals,rd=rangeData(V.range),lg=rd.filter(x=>x.logged),n=lg.length;
   const avg=k=>n?lg.reduce((a,x)=>a+x[k],0)/n:0;
   let h=`<div class="seg" style="margin-bottom:12px">${[7,14,30].map(k=>`<button data-a="range" data-n="${k}" class="${V.range===k?'on':''}">${k} gün</button>`).join('')}</div>`;
-  const wsum=weeklySummary();h+=wsum+readinessChart();
+  const wsum=weeklySummary(V.range);h+=wsum+readinessChart(V.range);
   h+=`<h2${wsum?'':' style="margin-top:0"'}>Beslenme</h2>`;
   const defSum=g.tdee?lg.reduce((a,x)=>a+(g.tdee+x.burn-x.kcal),0):0;
   const nb=lg.filter(x=>x.burn>0),anyBurn=rd.some(x=>x.burn>0);
@@ -2324,10 +2327,10 @@ function viewStats(){
       return `<div style="margin-top:8px"><div class="row between small"><span>${esc(s.name)}</span><span class="num"><b>${c}</b> / ${V.range} gün</span></div>${bar(c/V.range*100,'var(--fat)')}</div>`;
     }).join('')}</div>`;
   }
-  const wp=weightPts(90),tr=trend(weightPts(28));
+  const wp=weightPts(V.range),tr=trend(wp);
   h+=`<h2>Kilo</h2><div class="card">${lineChart(wp,'var(--fat)','kg')}
-    ${tr?`<div class="mut small" style="margin-top:6px">Son 28 gün trendi: <b class="num" style="color:var(--ink)">${tr.perWeek>=0?'+':''}${String(r1(tr.perWeek)).replace('.',',')} kg/hafta</b></div>`:'<div class="mut small">Trend için en az 3 ölçüm ve 1 haftalık aralık gerek.</div>'}</div>`;
-  h+=goalCard()+measStatsCard()+photosCard()+cardioStatsCard();
+    ${tr?`<div class="mut small" style="margin-top:6px">Son ${V.range} gün trendi: <b class="num" style="color:var(--ink)">${tr.perWeek>=0?'+':''}${String(r1(tr.perWeek)).replace('.',',')} kg/hafta</b></div>`:'<div class="mut small">Trend için en az 3 ölçüm ve 1 haftalık aralık gerek.</div>'}</div>`;
+  h+=goalCard()+measStatsCard()+photosCard()+cardioStatsCard(V.range);
   const snap=statsSnapshot();
   if(snap.real&&g.tdee)h+=`<div class="card"><h3>Gerçek harcama tahmini</h3><div class="num" style="font-size:30px;font-weight:700">~${r0(snap.real)} kcal</div><div class="mut small">Yediklerin ve kilo trendinden hesaplandı (formül tahmini: ${g.tdee}). Kayıtların eksiksiz olduğu sürece daha doğrudur.</div></div>`;
   h+=viewLifts();
@@ -2724,7 +2727,7 @@ function viewForce(){
 const SYS_COL={ok:'var(--fat)',warn:'var(--carb)',down:'var(--bad)',off:'var(--mut)'};
 function sysDot(){
   const d=V.sys.data,col=d?(SYS_COL[d.summary]||SYS_COL.off):'var(--mut)';
-  return `<button class="sysdot" data-a="sys" aria-label="Sistem durumu" aria-expanded="${V.sys.open}"><i style="background:${col}"></i>${V.sys.busy&&!d?'…':'Sistem'}</button>`;
+  return `<button class="sysdot" data-a="sys" aria-label="Sistem durumu" aria-expanded="${V.sys.open}"><i class="${d&&d.summary==='ok'?'live':''}" style="background:${col}"></i>${V.sys.busy&&!d?'…':'Sistem'}</button>`;
 }
 function sysPanel(){
   const d=V.sys.data,lab={ok:'aktif',down:'çalışmıyor',off:'kapalı'};
