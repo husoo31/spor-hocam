@@ -808,7 +808,7 @@ function chatCleanMessages(raw) {
   if (!out.length) throw new HttpError(400, 'bad_request', 'Mesaj boş.');
   return out;
 }
-function chatPrompt(messages, context, hasImages) {
+function chatPrompt(messages, context, imgCount) {
   const rules = [
     'Sen Spor Hocam uygulamasının Türkçe spor, beslenme ve yaşam koçu asistanısın.',
     'Kısa, net ve samimi cevap ver; gerekmedikçe 250 kelimeyi geçme.',
@@ -817,7 +817,10 @@ function chatPrompt(messages, context, hasImages) {
     'Markdown biçimi kullanma; düz metin yaz, gerekirse • ile maddeler oluştur.',
     'Aşağıdaki kullanıcı özeti gerçek uygulama verisidir; cevabı boy, kilo, hedef ve günlük verilere göre kişiselleştir.',
   ];
-  if (hasImages) rules.push('Kullanıcı bu mesajda fotoğraf gönderdi; fotoğraftaki görünenleri (yemek, etiket, vücut, ekipman) dikkate alarak cevap ver. Görselde seçemediğin ayrıntı varsa uydurmak yerine sor.');
+  if (imgCount) {
+    rules.push('Kullanıcı bu mesajda fotoğraf gönderdi; fotoğraftaki görünenleri (yemek, etiket, vücut, ekipman) dikkate alarak cevap ver. Görselde seçemediğin ayrıntı varsa uydurmak yerine sor.');
+    if (imgCount > 1) rules.push('Aynı mesajdaki birden çok görsel tek bir hareketin art arda çekilmiş kareleri olabilir; egzersiz formu sorulmuşsa hareketi karelerin bütünü üzerinden değerlendir (duruş, eklem hizalaması, hareket açıklığı, tempo) ve net düzeltme önerileri ver.');
+  }
   const ctx = context ? `\n\nKullanıcının uygulamadaki özet bilgileri: ${context}` : '';
   const transcript = messages.map(m => `${m.role === 'user' ? 'Kullanıcı' : 'Asistan'}: ${m.content || (m.images && m.images.length ? '[fotoğraf]' : '')}`).join('\n');
   return `${rules.join(' ')}\nBugün: ${today()}${ctx}\n\nSohbet geçmişi:\n${transcript}\nAsistan:`;
@@ -869,7 +872,7 @@ async function handleChat(req, res, user) {
     throw new HttpError(429, 'quota', 'Bugünkü ortak yapay zekâ hakkı doldu; hak yarın yenilenir.');
 
   try {
-    const out = await runChain(chain, chatPrompt(messages, context, images.length > 0), images, false, 'quick', { timeoutMs: CHAT_TIMEOUT_MS, perMs: CHAT_TIMEOUT_MS });
+    const out = await runChain(chain, chatPrompt(messages, context, images.length), images, false, 'quick', { timeoutMs: CHAT_TIMEOUT_MS, perMs: CHAT_TIMEOUT_MS });
     const now = Date.now(), title = sess ? sess.title : chatTitle(content || 'Fotoğraf');
     if (!sess) sid = genChatId();
     const thumbsJson = thumbs.length ? JSON.stringify(thumbs) : null;

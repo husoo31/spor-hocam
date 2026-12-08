@@ -184,6 +184,12 @@ try {
   ok(r.s === 200 && !r.j.userMessage.images, 'geçersiz önizlemeler sessizce atıldı');
   ok(!sentImgs[sentImgs.length - 1].length, 'önizleme görseli modele gönderilmedi');
 
+  /* ---- form çekme: çok kareli mesaj modele hareket notuyla gider ---- */
+  r = await chat({ content: 'formumu değerlendir', images: [IMG, IMG], thumbs: [THUMB, THUMB] }, 2);
+  ok(r.s === 200 && r.j.userMessage.images.length === 2, 'çok kareli (form) mesaj gönderildi');
+  ok(prompts[prompts.length - 1].includes('art arda çekilmiş kareleri'), 'çok kareli mesaja form analizi notu eklendi');
+  ok(prompts.filter(p => p.includes('art arda çekilmiş')).length === 1, 'kare notu yalnızca çok görselli mesaja eklendi');
+
   /* ---- sohbeti yönetim panelinden kapatma ---- */
   const sid0 = sid;
   r = await call('POST', '/api/admin/settings', { chatEnabled: false });

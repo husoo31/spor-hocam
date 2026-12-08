@@ -73,7 +73,7 @@ const scaleN=(n,k)=>{const o={};Object.keys(n).forEach(key=>{const v=n[key]*k;if
 /* ---------- durum ---------- */
 const defaultS=()=>({profile:{sex:'m',age:'',height:'',weight:'',act:'1.55',goal:'cut'},goals:{kcal:0,protein:0,carbs:0,fat:0,tdee:0,bmr:0,water:0},supps:[],lib:[],prefs:{precise:true},programs:[],active:null,plan:{days:{}},months:{}});
 let S=defaultS();
-const chatDefault=()=>({sessions:[],sid:null,title:'',msgs:[],models:[],model:'auto',imgs:[],busy:false,err:'',draft:'',open:false,loading:false,loadingMsgs:false,booted:false});
+const chatDefault=()=>({sessions:[],sid:null,title:'',msgs:[],models:[],model:'auto',imgs:[],busy:false,err:'',draft:'',open:false,loading:false,loadingMsgs:false,booted:false,rec:false});
 const hr=new Date().getHours();
 let V={sys:{open:false,busy:false,data:null,err:''},tab:'today',date:TODAY,food:'',mealType:hr<11?'Kahvaltı':hr<16?'Öğle':hr<21?'Akşam':'Atıştırmalık',preview:null,pnotes:[],busy:false,busyMsg:'',err:'',edit:null,undo:null,
   fimgs:[],simgs:[],cap:null,og:{0:true},
@@ -489,8 +489,9 @@ document.addEventListener('submit',async e=>{
 let toastT=null;
 function toast(msg,info){ // info=true: hata değil, bilgi mesajı (kırmızı değil, "Bir sorun oluştu" öneki yok)
   let el=document.getElementById('toast');
-  if(!el){el=document.createElement('div');el.id='toast';el.setAttribute('role','alert');el.style.cssText='position:fixed;left:12px;right:12px;top:calc(env(safe-area-inset-top,0px) + 10px);z-index:9;background:var(--bad);color:#fff;padding:10px 14px;border-radius:12px;font-size:13px;box-shadow:0 4px 16px rgba(0,0,0,.25);max-width:536px;margin:0 auto';document.body.appendChild(el)}
-  el.textContent=(info?'':'Bir sorun oluştu: ')+msg;el.style.background=info?'var(--ink)':'var(--bad)';el.style.color=info?'var(--bg)':'#fff';el.style.display='block';
+  if(!el){el=document.createElement('div');el.id='toast';el.setAttribute('role','alert');document.body.appendChild(el)}
+  el.textContent=(info?'':'Bir sorun oluştu: ')+msg;el.classList.toggle('info',!!info);el.style.display='block';
+  el.style.animation='none';void el.offsetWidth;el.style.animation='';
   clearTimeout(toastT);toastT=setTimeout(()=>{el.style.display='none'},8000);
 }
 // Yalnızca bu uygulamanın kendi hatalarını göster; tarayıcı eklentilerinden/üçüncü taraf betiklerden gelen hatalar kullanıcıyı korkutmasın (konsola yazılır)
@@ -738,6 +739,88 @@ function chatImgsClear(){
   const c=V.chat;
   (c.imgs||[]).forEach(x=>{try{URL.revokeObjectURL(x.url)}catch(e){}});
   c.imgs=[];
+}
+/* Form çekme: kamerayla kısa kayıt yapılırken hareketin eşit aralıklı kareleri otomatik
+   seçilir ve mesaja fotoğraf olarak eklenir (video işlenmez; model kareleri birlikte görür). */
+async function chatRecordFrames(){
+  const c=V.chat,room=Math.max(0,Math.min(4,imgMax()||4)-c.imgs.length);
+  if(c.busy||c.rec)return;
+  if(!camOk()){toast('Bu tarayıcıda kamera kullanılamıyor.');return}
+  if(room<=0){toast('En fazla 4 görsel; önce ekli fotoğrafları kaldır.');return}
+  const MAX_MS=12000,STEP_MS=300;
+  const ov=camOverlay(`<video playsinline muted autoplay style="flex:1;width:100%;min-height:0;object-fit:contain;background:#000"></video>
+    <div id="frmt" style="padding:10px 14px 2px;text-align:center;color:#fff;font-size:14px">Telefonu hareketin görüneceği yere koy, sonra ● Başla'ya bas</div>
+    <div style="display:flex;gap:10px;margin:8px 14px calc(14px + env(safe-area-inset-bottom,0px))">
+      <button class="btn alt" id="frmx">Vazgeç</button>
+      <button class="btn alt" id="frmf" style="flex:none;min-width:54px" aria-label="Kamerayı çevir" title="Kamerayı çevir">🔄</button>
+      <button class="btn" id="frfb" style="flex:1" disabled>● Başla</button></div>`);
+  const video=ov.querySelector('video'),tim=ov.querySelector('#frmt'),bF=ov.querySelector('#frfb'),
+    bX=ov.querySelector('#frmx'),bR=ov.querySelector('#frmf');
+  let stream=null,face='environment',rec=false,fin=false,t0=0,tick=null,samp=null,closed=false;
+  const frames=[];let lastSnap=null,pending=null;
+  const close=()=>{if(closed)return;closed=true;clearInterval(tick);clearInterval(samp);fin=true;
+    try{stream&&stream.getTracks().forEach(t=>t.stop())}catch(e){}ov.remove();
+    if(c.rec){c.rec=false;render()}};
+  const snap=()=>{ // son kare bitince gelmesin diye çağrılmaz; bekleyen varsa beklenir
+    if(fin)return pending||Promise.resolve();
+    if(pending)return pending;
+    if(!video.videoWidth)return Promise.resolve();
+    const sc=Math.min(1,1280/Math.max(video.videoWidth,video.videoHeight)),cv=document.createElement('canvas');
+    cv.width=Math.max(1,Math.round(video.videoWidth*sc));cv.height=Math.max(1,Math.round(video.videoHeight*sc));
+    cv.getContext('2d').drawImage(video,0,0,cv.width,cv.height);
+    return pending=new Promise(res=>cv.toBlob(b=>{pending=null;if(b&&!fin){lastSnap=Date.now();frames.push(b)}res()},
+      'image/jpeg',.82));
+  };
+  const openCam=async f=>{
+    let st;
+    try{st=await navigator.mediaDevices.getUserMedia({video:{facingMode:{exact:f},width:{ideal:1280},height:{ideal:720}},audio:false})}
+    catch(e){st=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:f},width:{ideal:1280},height:{ideal:720}},audio:false})}
+    if(closed){try{st.getTracks().forEach(t=>t.stop())}catch(e){}return} // izin ekranı beklenirken kapatıldı: akıntı sızdırma
+    try{stream&&stream.getTracks().forEach(t=>t.stop())}catch(e){}
+    stream=st;video.srcObject=st;await video.play();
+    video.style.transform=f==='user'?'scaleX(-1)':'';
+  };
+  const finish=async()=>{ // kaydı bitir: kareleri seç, işle, mesaja ekle (yarışta ikinci çağrı yok sayılır)
+    if(fin)return;
+    fin=true;clearInterval(tick);clearInterval(samp);await pending;close();
+    if(frames.length<2){toast('Hareketi biraz daha uzun çek (en az ~1 sn).');return}
+    const n=Math.min(room,4,frames.length),pick=[];
+    for(let i=0;i<n;i++)pick.push(frames[Math.min(frames.length-1,Math.floor((i+.5)*frames.length/n))]);
+    const made=[];
+    for(const b of pick){try{made.push(await chatImgMake(b))}catch(e){}}
+    if(!made.length){toast('Kareler işlenemedi, tekrar dene.');return}
+    c.imgs=c.imgs.concat(made);
+    if(!c.draft.trim())c.draft='Formumu değerlendir';
+    c.rec=false;render();chatScroll(true);
+    toast(`${made.length} kare eklendi · istersen hareketinin adını da yaz, sonra gönder`,true);
+  };
+  const start=()=>{
+    rec=true;t0=Date.now();
+    tim.textContent='⏺ Hareketini baştan sona yap…';
+    samp=setInterval(()=>{if(Date.now()-lastSnap>=STEP_MS)snap()},120);
+    tick=setInterval(()=>{
+      const el=Date.now()-t0;
+      tim.textContent=`⏺ ${(el/1000).toFixed(1).replace('.',',')} sn · en fazla 12 sn`;
+      if(el>=MAX_MS)finish();
+    },200);
+    bF.textContent='■ Bitir';
+  };
+  bF.onclick=()=>{
+    if(!rec){start();return}
+    if(Date.now()-t0<900){toast('Hareketi biraz daha uzun çek.');return}
+    finish();
+  };
+  bX.onclick=close;
+  bR.onclick=async()=>{
+    const nxt=face==='user'?'environment':'user';
+    try{await openCam(nxt);face=nxt}
+    catch(e){toast('Kamera çevrilemedi.')}
+  };
+  try{await openCam(face)}
+  catch(e){close();toast('Kameraya erişilemedi; izin ver ya da fotoğrafı galeriden ekle.');return}
+  if(closed)return; // izlerken Vazgeç'e basıldı
+  c.rec=true;render(); // kayıt sürerken 🎥 düğmesi ⏺ olur ve kilitlenir
+  bF.disabled=false;
 }
 const imgMax=()=>(V.cap&&V.cap.images&&V.cap.images.maxCount)||0;
 const imgAccept=()=>(V.cap&&V.cap.images&&V.cap.images.mediaTypes&&V.cap.images.mediaTypes.join(','))||'image/*';
@@ -1654,7 +1737,7 @@ function sleepCard(d){
 }
 function viewToday(){
   const g=S.goals,d=V.date,t=totals(d),st=suppTotals(d),day=getDayRO(d),meals=day.meals||[];
-  const burn=burnOf(d),bd=HB[d]||{},net=t.kcal-burn,left=g.kcal-net,over=left<0,deficit=g.tdee?g.tdee+burn-t.kcal:null;
+  const burn=burnOf(d),bd=HB[d]||{},net=t.kcal-burn,left=g.kcal-net,over=left<0,deficit=g.tdee?g.tdee+burn-t.kcal:null,pct=g.kcal?Math.max(0,Math.min(100,Math.round(net/g.kcal*100))):0;
   let h=dayNav();
   h+=remBanner(d);
   if(V.undo)h+=`<div class="undo"><span>Silindi: ${esc(V.undo.m.name)}</span><button data-a="mundo">Geri al</button></div>`;
@@ -1662,8 +1745,16 @@ function viewToday(){
     h+=`<div class="card"><h3>Önce hedeflerini belirle</h3><p class="mut">Profil sekmesine boy, kilo ve yaşını gir; günlük kalori ve protein hedefini hesaplayayım.</p><button class="btn" data-a="tab" data-t="settings" data-st="profile">Ayarlara git</button></div>`;
   }else{
     h+=`<div class="card hero">
-      <div class="mut small">${over?'Hedefi aştın':'Kalan kalori'}</div>
-      <div class="big num ${over?'over':''}">${Math.abs(r0(left)).toLocaleString('tr-TR')}<span class="mut" style="font-size:22px;margin-left:6px">kcal</span></div>
+      <div class="heroHead">
+        <div class="heroMain">
+          <div class="mut small">${over?'Hedefi aştın':'Kalan kalori'}</div>
+          <div class="big num ${over?'over':''}">${Math.abs(r0(left)).toLocaleString('tr-TR')}<span class="unit">kcal</span></div>
+        </div>
+        <div class="hring${over?' over':''}" style="--p:${pct}" role="img" aria-label="Günlük kalori hedefinin yüzde ${pct} kadarı">
+          <svg viewBox="0 0 48 48" aria-hidden="true"><circle class="rbg" cx="24" cy="24" r="20"></circle><circle class="rfg" cx="24" cy="24" r="20"></circle></svg>
+          <span class="rp"><b class="num">${pct}</b><i>%</i></span>
+        </div>
+      </div>
       <div class="bar"><i style="width:${Math.max(0,Math.min(100,net/g.kcal*100))}%;background:${over?'var(--bad)':'var(--kcal)'}"></i></div>
       <div class="row between small mut" style="margin-top:8px"><span>Yenen <b class="num" style="color:var(--ink)">${r0(t.kcal)}</b></span>${burn?`<span>Yakılan <b class="num" style="color:var(--ink)">−${r0(burn)}</b></span><span>Net <b class="num" style="color:var(--ink)">${r0(net)}</b></span>`:''}<span>Hedef <b class="num" style="color:var(--ink)">${g.kcal}</b></span></div>
       <div style="margin-top:12px">${deficit!==null?`<span class="chip">${deficit>=0?'Kalori açığı':'Kalori fazlası'}: <b class="num">${Math.abs(r0(deficit))}</b> kcal <span class="mut">(harcama ~${r0(g.tdee+burn)})</span></span>`:''}${(()=>{const lbl=burn?`Yakılan ${r0(burn)} kcal · ${bd.src==='manual'?'elle':'Apple Sağlık'}${bd.steps?' · '+Number(bd.steps).toLocaleString('tr-TR')+' adım':''}`:'';
@@ -1685,7 +1776,7 @@ function viewToday(){
     <p class="mut small" style="margin:4px 0 8px">Doğal yaz: “2 yumurta, 1 dilim tam buğday ekmeği, bir bardak süt”. Gramaj ya da etiket değeri yazarsan aynen kullanırım.</p>
     <textarea data-i="food" placeholder="Yediklerini buraya yaz…">${esc(V.food)}</textarea>
     ${thumbs('fimgs')}
-    <div class="btnrow" style="margin-top:8px">${foodPhotoBtn('meal','🍽 Yemek fotoğrafı')}${foodPhotoBtn('label','🏷 Etiket fotoğrafı')}<button class="btn alt sm" data-a="bcopen">▥ Barkod</button><button class="btn alt sm" data-a="fsopen">🔎 Ürün ara</button>${precBtn()}</div>
+    <div class="btnrow" style="margin-top:8px">${foodPhotoBtn('meal','🍽 Yemek fotoğrafı')}${foodPhotoBtn('label','🏷 Etiket fotoğrafı')}<button class="btn alt sm" data-a="bcopen" aria-expanded="${V.bc.open}">▥ Barkod</button><button class="btn alt sm" data-a="fsopen">🔎 Ürün ara</button>${precBtn()}</div>
     <p class="mut small" style="margin:8px 0 0">En doğru sonuç için: paketli üründe <b>barkodu</b> tara; yemekte fotoğrafı üstten çek, tabağın tamamı ve yanında çatal/kaşık gibi bir ölçü nesnesi görünsün; biliyorsan gramajı yazıya ekle.</p>
     <div class="row" style="margin-top:8px"><select data-i="mealtype" style="width:auto" aria-label="Öğün">${MEAL_TYPES.map(m=>`<option ${m===V.mealType?'selected':''}>${m}</option>`).join('')}</select>
     <button class="btn grow" data-a="analyze" ${V.busy?'disabled':''}>${V.busy?esc(V.busyMsg||'Hesaplıyorum…'):'Kaloriyi hesapla'}</button></div>
@@ -1694,7 +1785,7 @@ function viewToday(){
     ${(()=>{const ff=freqFoods();return ff.length?`<div class="small mut" style="margin:12px 0 6px">Sık yediklerin</div>${ff.map((x,i)=>`<button class="chip" data-a="qadd" data-ix="${i}">${esc(x.it.name)} · ${r0(x.it.kcal)}</button>`).join('')}`:''})()}
   </div>`;
   if(V.bc.open){
-    h+=`<div class="card"><h3>Barkodla ekle</h3><p class="mut small" style="margin:4px 0 8px">Paketli ürünün barkod numarasını yaz ya da kamerayla tara. Değerler Open Food Facts veritabanından gelir (topluluk verisi; etiketle karşılaştırman iyi olur).</p>
+    h+=`<div class="card" id="bccard"><h3>Barkodla ekle</h3><p class="mut small" style="margin:4px 0 8px">Paketli ürünün barkod numarasını yaz ya da kamerayla tara. Değerler Open Food Facts veritabanından gelir (topluluk verisi; etiketle karşılaştırman iyi olur).</p>
       <div class="row"><input data-i="bc" inputmode="numeric" placeholder="örn. 8690504010001" value="${esc(V.bc.code)}" aria-label="Barkod numarası"><button class="btn sm" data-a="bcsearch" ${V.bc.busy?'disabled':''} style="min-width:72px">${V.bc.busy?'…':'Ara'}</button></div>
       <div class="btnrow" style="margin-top:8px">${camOk()?`<button class="btn alt sm" data-a="bcscan">📷 Kamerayla tara</button>`:''}<label class="btn alt sm filebtn">🖼 Fotoğraftan oku<input type="file" accept="image/*" data-i="bcfile" style="display:none"></label></div>
       <p class="mut small" style="margin:6px 0 0">Kontrol hanesi geçmeyen (yanlış okunmuş) barkodlar otomatik reddedilir.</p>
@@ -1833,7 +1924,8 @@ function viewChat(){
     ${strip}
     <div class="cform-box">
       ${canImgs?`<label class="cattach-btn${c.busy||fullImgs?' off':''}" title="Fotoğraf ekle" aria-label="Fotoğraf ekle">📷<input type="file" accept="${esc(imgAccept())}" multiple data-i="chatimg" ${c.busy||fullImgs?'disabled':''} style="display:none"></label>`:''}
-      <textarea data-i="chat" name="text" rows="1" maxlength="4000" placeholder="Bir şey sor ya da fotoğraf ekle…" aria-label="Mesaj">${esc(c.draft)}</textarea>
+      ${canImgs?`<button type="button" class="cattach-btn${c.busy||fullImgs||c.rec?' off':''}" data-a="chatrec" title="Form çek" aria-label="Egzersiz formunu kaydet">${c.rec?'⏺':'🎥'}</button>`:''}
+      <textarea data-i="chat" name="text" rows="1" maxlength="4000" placeholder="Bir şey sor…" aria-label="Mesaj">${esc(c.draft)}</textarea>
       <button class="csend" type="submit" ${c.busy?'disabled':''} aria-label="Gönder">${c.busy?'<span class="csend-busy"></span>':'↑'}</button>
     </div>
     <div class="cform-foot">
@@ -2250,7 +2342,7 @@ const pwField=(id,label,ac,name)=>`<div style="margin-top:10px"><label for="${id
 function viewAuth(){
   if(V.am==='force'&&AUTH.cur)return viewForce();
   const m=V.am,err=V.aerr?`<p class="flag" role="alert">⚠ ${esc(V.aerr)}</p>`:'';
-  const head=`<div style="text-align:center;margin:26px 0 18px"><div style="font-size:46px;line-height:1">💪</div><h1 style="font-size:26px;margin-top:8px">Spor Hocam</h1><div class="mut small">Beslenme, takviye ve su takibin</div></div>`;
+  const head=`<div class="authHero"><div class="authMark" aria-hidden="true">💪</div><h1>Spor Hocam</h1><div class="mut small">Beslenme, takviye ve su takibin</div></div>`;
   let body='';
   if(m==='err'){
     body=`<div class="card warn"><h3>Bağlantı sorunu</h3><p class="small">${esc(V.aerr||'Sunucuya şu an ulaşılamadı.')} Verilerin güvende; internet bağlantını kontrol edip tekrar dene.</p><button class="btn full" data-a="retryboot">Tekrar dene</button></div>`;
@@ -2658,7 +2750,7 @@ function render(){
   const chatOn=!(AUTH.config&&AUTH.config.chat===false);
   if(!chatOn&&V.tab==='chat'){V.tab='today';V.chat.open=false}
   const tabs=[['today','🍽','Bugün'],['supp','💊','Takviye'],...(chatOn?[['chat','💬','Sohbet']]:[]),['hist','🗓','Geçmiş'],['stats','📈','Analiz'],['settings','⚙️','Ayarlar']];
-  app.innerHTML=`<div class="svw"><span class="small mut">👤 ${esc(S.profile.name||AUTH.cur.username)}</span><div class="row" style="gap:8px;margin:0"><div class="sv" id="sv">${statusHtml()}</div>${sysDot()}</div></div>`+(V.sys.open?sysPanel():'')+(views[V.tab]||viewToday)()+`<nav class="tabs" aria-label="Sekmeler"><div>${tabs.map(([k,i,t])=>`<button data-a="tab" data-t="${k}" class="${V.tab===k?'on':''}" ${V.tab===k?'aria-current="page"':''}><span>${i}</span>${t}</button>`).join('')}</div></nav>`;
+  app.innerHTML=`<div class="svw"><span class="small mut">👤 ${esc(S.profile.name||AUTH.cur.username)}</span><div class="row" style="gap:8px;margin:0"><div class="sv" id="sv">${statusHtml()}</div>${sysDot()}</div></div>`+(V.sys.open?sysPanel():'')+(views[V.tab]||viewToday)()+`<nav class="tabs" aria-label="Sekmeler"><div><i class="tpill" aria-hidden="true"></i>${tabs.map(([k,i,t])=>`<button data-a="tab" data-t="${k}" class="${V.tab===k?'on':''}" ${V.tab===k?'aria-current="page"':''}><span>${i}</span>${t}</button>`).join('')}</div></nav>`;
   document.body.classList.toggle('chatmode',V.tab==='chat');
   if(V.tab==='chat'&&V.chat.msgs.length&&!V.chat.loadingMsgs)chatScroll();
   // seçili sekmeyi yatayda ortala; scrollIntoView sayfayı da dikeyde kaydırdığı için (program ekranında 7 gün var, en alta atıyordu) yalnızca kutunun kendi kaydırması değiştirilir
@@ -2734,6 +2826,7 @@ const A={
   chatopen(ds){return chatOpen(ds.id)},
   chatdel(ds){return chatDel(ds.id)},
   chatimgdel(ds){const c=V.chat,x=c.imgs[+ds.ix];if(x){try{URL.revokeObjectURL(x.url)}catch(e){}c.imgs.splice(+ds.ix,1)}render()},
+  chatrec(){return chatRecordFrames()},
   range(ds){V.range=+ds.n;render()},
   gtog(ds){V.og[ds.g]=!V.og[ds.g];render()},
   prec(){S.prefs.precise=!S.prefs.precise;persist('core');render()},
@@ -2797,7 +2890,10 @@ const A={
     const it=V.preview&&V.preview[+ds.ix];if(!it||!it.ref)return;
     V.preview[+ds.ix]=toPreviewFood({...it.raw,g:it.g,useRef:!it.useRef});render();
   },
-  bcopen(){V.bc.open=!V.bc.open;V.bc.err='';render()},
+  bcopen(){V.bc.open=!V.bc.open;V.bc.err='';render();
+    // kart "Ne yedin?" altına ekleniyor; telefonda ekranın altında kalabiliyor — görünür alana getir
+    if(V.bc.open)setTimeout(()=>{const el=document.getElementById('bccard');
+      if(el)el.scrollIntoView({block:'nearest',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'})},50)},
   async bcsearch(){
     const code=String(V.bc.code||'').replace(/\D/g,'');
     if(code.length<8||code.length>14){V.bc.err='Barkod 8-14 haneli bir sayı olmalı.';render();return}
@@ -2807,6 +2903,8 @@ const A={
       V.preview=[barcodeItem(r.product)];V.pnotes=[];V.bc.open=false;V.bc.code='';
     }catch(e){V.bc.err=errMsg(e)}
     V.bc.busy=false;render();
+    // önizleme kartı ekranın altında kalabiliyor (telefon): bulunan ürünü görünür alana getir
+    if(V.preview&&V.preview.length&&!V.bc.err)setTimeout(()=>{const pv=document.querySelector('.pv');if(pv)pv.scrollIntoView({block:'center'})},60);
   },
   bcscan(){return scanBarcode()},
   async bcfromfile(f){
