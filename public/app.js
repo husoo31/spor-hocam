@@ -1350,7 +1350,7 @@ function measCard(d){
   const m=getDayRO(d).meas||{},has=Object.keys(m).length,open=V.measOpen||has>0;
   if(!open)return `<div class="card"><div class="row between"><h3>📏 Vücut ölçüleri</h3><button class="chip" style="margin:0" data-a="measopen">Ölçü ekle</button></div><p class="mut small" style="margin:4px 0 0">Bel, göğüs, kol… Kilo yağ mı kas mı değişti, ölçüler gösterir (haftada bir yeter).</p></div>`;
   return `<div class="card"><h3>📏 Vücut ölçüleri · ${d===TODAY?'bugün':esc(dlabel(d))}</h3><div class="grid2" style="margin-top:8px">${MEAS.map(([k,l,u])=>{const lm=lastMeas(k,addDays(d,-1));return `<div><label for="ms${k}">${l} (${u})</label><input id="ms${k}" data-i="meas" data-k="${k}" inputmode="decimal" value="${m[k]?esc(m[k]):''}" placeholder="${lm?String(lm.v).replace('.',','):''}"></div>`}).join('')}</div>
-    <p class="mut small" style="margin:8px 0 0">Yağ oranını spor salonu ölçümünden girebilirsin. Son 90 günlük ölçüm kalori tahmininde kullanılır; elle belirlediğin hedef korunur. Silik rakam geçen ölçümündür.</p></div>`;
+    <p class="mut small" style="margin:8px 0 0">Yağ oranını spor salonu ölçümünden girebilirsin. Ölçüm mevcut hedefini değiştirmez; son 90 günlük ölçüm, Hedeflerimi hesapla düğmesine bastığında kullanılır. Silik rakam geçen ölçümündür.</p></div>`;
 }
 function proteinCard(d){
   if(!window.ATH)return '';
@@ -2312,6 +2312,32 @@ function statsSnapshot(){
   return {tr,real};
 }
 
+// Bugün tamamlanmamış olabileceği için karşılaştırma son 14 tamamlanmış günle yapılır.
+function weeklyReviewData(){
+  if(!window.ATH)return null;
+  const days=rangeData(15).slice(0,14),old=days.slice(0,7),recent=days.slice(7),weights=a=>a.map(x=>num(getDayRO(x.d).weight)).filter(x=>x>=20&&x<=400);
+  const pw=weights(old),cw=weights(recent),p=S.profile,age=num(p.age),height=num(p.height),logged=a=>a.filter(x=>x.logged),avg=(a,k)=>a.length?a.reduce((s,x)=>s+x[k],0)/a.length:null;
+  if(age<18||!height||cw.length<3)return {incomplete:true};
+  const weight=cw.reduce((s,x)=>s+x,0)/cw.length,bmr=estimatedBmr(p,weight,height,age).bmr,tdee=bmr*(S.prefs.burnBase?BASE_ACT:num(p.act));
+  const o=logged(old),n=logged(recent),review=ATH.weeklyCalorieReview({currentWeights:cw,previousWeights:pw,currentFoodDays:n.length,previousFoodDays:o.length,target:p.tw,currentKcal:S.goals.kcal,tdee,bmr});
+  if(!review)return {incomplete:true};
+  return {...review,bmr:r0(bmr),tdee:r0(tdee),goal:num(p.tw),currentKcal:num(S.goals.kcal),oldCount:pw.length,recentCount:cw.length,oldFood:o.length,recentFood:n.length,
+    oldKcal:r0(avg(o,'kcal')),recentKcal:r0(avg(n,'kcal')),oldNet:r0(o.reduce((s,x)=>s+x.kcal-x.burn,0)/o.length),recentNet:r0(n.reduce((s,x)=>s+x.kcal-x.burn,0)/n.length),
+    dates:[old[0].d,old[6].d,recent[0].d,recent[6].d]};
+}
+function weeklyReviewCard(){
+  const x=weeklyReviewData();
+  if(!x||x.incomplete)return `<div class="card"><h3>📊 Haftalık kilo ve kalori değerlendirmesi</h3><p class="mut small">Öneri için 18 yaş ve üzeri profil, hedef kilo, mevcut kalori hedefi ve son iki tamamlanmış haftanın her birinde en az 3 tartı ve 5 günlük yemek kaydı gerekli.</p></div>`;
+  const same=V.weeklyReviewKey===JSON.stringify(x),report=same&&V.weeklyReviewText;
+  return `<div class="card"><h3>📊 Haftalık kilo ve kalori değerlendirmesi</h3><p class="mut small">${esc(dmid(x.dates[0]))}–${esc(dmid(x.dates[1]))} → ${esc(dmid(x.dates[2]))}–${esc(dmid(x.dates[3]))} · bugün dahil değil</p>
+    <div class="grid2" style="margin-top:10px"><div><div class="small mut">Önceki hafta · ${x.oldCount} tartı</div><b class="num">${f1(x.previous)} kg</b></div><div><div class="small mut">Son hafta · ${x.recentCount} tartı</div><b class="num">${f1(x.current)} kg</b></div></div>
+    <p class="small">Değişim: <b class="num">${x.change>=0?'+':''}${f1(x.change)} kg</b> · Son hafta ortalama yenen ${x.recentKcal} kcal (${x.recentFood} gün); net ${x.recentNet} kcal.</p>
+    <p class="small">${x.reached?'Hedefe ulaşıldı veya geçildi; koruma için kademeli bir hedef öneriliyor.':'Güncel haftalık ortalamaya göre hesaplanan hedef:'} <b class="num">${x.proposed} kcal/gün</b> <span class="mut">(mevcut ${x.currentKcal}; tahmini harcama ${x.tdee}).</span></p>
+    <p class="note">Öneri hesaplamaya dayanır, kesin ölçüm değildir. Tek değerlendirmede en fazla 150 kcal değişir; hedef kendiliğinden değişmez. Yapay zekâ raporu için haftalık özetlerin bağlı sağlayıcıya gönderilir.</p>
+    <div class="btnrow"><button class="btn alt sm" data-a="weeklyreport" ${V.weeklyReviewBusy?'disabled':''}>${V.weeklyReviewBusy?'Rapor hazırlanıyor…':'Yapay zekâ raporu al'}</button>${x.proposed!==x.currentKcal?`<button class="btn sm" data-a="weeklyapply">${x.proposed} kcal hedefini uygula</button>`:''}</div>
+    ${V.weeklyReviewErr?`<p class="small" role="alert" style="color:var(--bad)">${esc(V.weeklyReviewErr)}</p>`:''}${report?`<div class="coach" style="margin-top:12px">${esc(report)}</div>`:''}</div>`;
+}
+
 /* ---------- Analiz ---------- */
 function viewStats(){
   const g=S.goals,rd=rangeData(V.range),lg=rd.filter(x=>x.logged),n=lg.length;
@@ -2356,7 +2382,7 @@ function viewStats(){
   const wp=weightPts(V.range),tr=trend(wp);
   h+=`<h2>Kilo</h2><div class="card">${lineChart(wp,'var(--fat)','kg')}
     ${tr?`<div class="mut small" style="margin-top:6px">Son ${V.range} gün trendi: <b class="num" style="color:var(--ink)">${tr.perWeek>=0?'+':''}${String(r1(tr.perWeek)).replace('.',',')} kg/hafta</b></div>`:'<div class="mut small">Trend için en az 3 ölçüm ve 1 haftalık aralık gerek.</div>'}</div>`;
-  h+=goalCard()+measStatsCard()+photosCard()+cardioStatsCard(V.range);
+  h+=weeklyReviewCard()+goalCard()+measStatsCard()+photosCard()+cardioStatsCard(V.range);
   const snap=statsSnapshot();
   if(snap.real&&g.tdee)h+=`<div class="card"><h3>Gerçek harcama tahmini</h3><div class="num" style="font-size:30px;font-weight:700">~${r0(snap.real)} kcal</div><div class="mut small">Yediklerin ve kilo trendinden hesaplandı (formül tahmini: ${g.tdee}). Kayıtların eksiksiz olduğu sürece daha doğrudur.</div></div>`;
   h+=viewLifts();
@@ -3426,9 +3452,7 @@ document.addEventListener('change',e=>{
   else if(k==='meas'&&t.dataset.k==='yag'){
     const value=t.value.trim(),v=num(value);
     if(value&&!(v>0&&v<=70)){toast('Yağ oranını %0 ile %70 arasında gir.',true);return}
-    if(!num(S.profile.weight)||!num(S.profile.height)||!num(S.profile.age)){toast('Ölçüm kaydedildi; kalori hesabı için profilde yaş, boy ve kilo gerekli.',true);return}
-    if(S.goals.kcal&&S.goals.auto===false){toast('Ölçüm kaydedildi; elle belirlediğin kalori hedefi korundu.',true);return}
-    calcGoals();render();toast('Yağ ölçümüne göre günlük hedef güncellendi: '+S.goals.kcal+' kcal.',true);
+    toast('Ölçüm kaydedildi; kalori hedefin değişmedi. Yenilemek için Hedeflerimi hesapla düğmesini kullan.',true);
   }
   else if(k==='admdate'){if(t.value&&t.value<=TODAY){V.adm.date=t.value;render()}}
   else if(k==='import'&&t.files&&t.files[0]){importFile(t.files[0]);t.value=''}
