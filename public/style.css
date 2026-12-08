@@ -245,15 +245,22 @@ input[type=checkbox]{width:22px;height:22px;min-height:0;padding:0;flex:none;acc
 
 /* ---------- kahraman (kalan kalori) ---------- */
 .hero{
-  position:relative;overflow:hidden;
+  position:relative;isolation:isolate;overflow:hidden;
   padding:18px 18px 16px;
   border-radius:var(--r-lg);
   background:
-    radial-gradient(130% 120% at 100% 0%,color-mix(in srgb,var(--pro) 9%,var(--card)) 0%,var(--card) 58%);
+    radial-gradient(ellipse 85% 85% at 100% 100%,color-mix(in srgb,var(--ring-color) 17%,var(--card)),transparent 70%),
+    radial-gradient(ellipse 90% 85% at 30% -30%,color-mix(in srgb,var(--ring-color) 16%,var(--card)),transparent 72%),
+    var(--card);
+}
+.hero::before{
+  content:'';position:absolute;z-index:-1;inset:-70% 32% 48% -28%;border-radius:50%;
+  background:linear-gradient(145deg,transparent 35%,color-mix(in srgb,var(--ring-color) 10%,transparent));
+  transform:rotate(-18deg);pointer-events:none;
 }
 .hero::after{
-  content:'';position:absolute;right:-70px;bottom:-110px;width:240px;height:240px;border-radius:50%;
-  background:radial-gradient(circle,color-mix(in srgb,var(--pro) 16%,transparent),transparent 68%);
+  content:'';position:absolute;z-index:-1;right:-70px;bottom:-110px;width:240px;height:240px;border-radius:50%;
+  background:radial-gradient(circle,color-mix(in srgb,var(--ring-color) 22%,transparent),transparent 68%);
   pointer-events:none;
 }
 .heroHead{display:flex;align-items:flex-start;justify-content:space-between;gap:14px}

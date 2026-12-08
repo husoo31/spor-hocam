@@ -1740,20 +1740,20 @@ function viewToday(){
   const g=S.goals,d=V.date,t=totals(d),st=suppTotals(d),day=getDayRO(d),meals=day.meals||[];
   const burn=burnOf(d),bd=HB[d]||{},net=t.kcal-burn,left=g.kcal-net,over=left<0,deficit=g.tdee?g.tdee+burn-t.kcal:null,pct=g.kcal?Math.max(0,Math.min(100,Math.round(net/g.kcal*100))):0;
   // 0% mavi, hedefe yaklaştıkça sarı, %100'de kırmızı: halka doluluğu ve renk aynı veriyi anlatır.
-  const ringColor=`hsl(${Math.round(210-pct*2.1)} 82% 52%)`;
+  const ringColor=over?'var(--bad)':`hsl(${Math.round(210-pct*2.1)} 82% 52%)`;
   let h=dayNav();
   h+=remBanner(d);
   if(V.undo)h+=`<div class="undo"><span>Silindi: ${esc(V.undo.m.name)}</span><button data-a="mundo">Geri al</button></div>`;
   if(!g.kcal){
     h+=`<div class="card"><h3>Önce hedeflerini belirle</h3><p class="mut">Profil sekmesine boy, kilo ve yaşını gir; günlük kalori ve protein hedefini hesaplayayım.</p><button class="btn" data-a="tab" data-t="settings" data-st="profile">Ayarlara git</button></div>`;
   }else{
-    h+=`<div class="card hero">
+    h+=`<div class="card hero" style="--ring-color:${ringColor}">
       <div class="heroHead">
         <div class="heroMain">
           <div class="mut small">${over?'Hedefi aştın':'Kalan kalori'}</div>
           <div class="big num ${over?'over':''}">${Math.abs(r0(left)).toLocaleString('tr-TR')}<span class="unit">kcal</span></div>
         </div>
-        <div class="hring${over?' over':''}" style="--p:${pct};--ring-color:${ringColor}" role="img" aria-label="Günlük kalori hedefinin yüzde ${pct} kadarı">
+        <div class="hring${over?' over':''}" style="--p:${pct}" role="img" aria-label="Günlük kalori hedefinin yüzde ${pct} kadarı">
           <svg viewBox="0 0 48 48" aria-hidden="true"><circle class="rbg" cx="24" cy="24" r="20"></circle><circle class="rfg" cx="24" cy="24" r="20"></circle></svg>
           <span class="rp"><b class="num">${pct}</b><i>%</i></span>
         </div>
