@@ -1241,6 +1241,7 @@ function viewWorkout(){
   const completed=ex.reduce((a,x)=>a+(x.s||[]).filter(s=>num(s.r)>0).length,0),total=ex.reduce((a,x)=>a+(x.s||[]).length,0);
   const opts=[...Object.values(H).map(x=>x.name),...LIFT_COMMON.filter(n=>!H[normEx(n)])];
   return `<div class="workout">${dayNav()}<div class="row between"><h2 style="margin:2px 0 0">Antrenman modu</h2><button class="btn alt sm" data-a="workoutclose">Kapat</button></div>
+    ${planActive()?`<div class="card" style="margin-top:14px"><div class="row between"><h3>📅 Yapılacak program</h3><button class="btn alt sm" data-a="workoutprogramopen" aria-expanded="${!!V.workoutProgramOpen}">${V.workoutProgramOpen?'Kapat':'Program seç'}</button></div><p class="small mut">${esc(dlabel(d))} kaydı · ${esc(WD_NAME[planWd(d)])} programı${planDay(d)&&planDay(d).name?' · '+esc(planDay(d).name):''}</p><p class="note">Örneğin cuma günü pazartesi programını seçebilirsin; kayıt tarihi cuma kalır ve diğer gün değişmez.</p>${V.workoutProgramOpen?`<div class="btnrow">${WD_ORDER.map(w=>{const p=(S.plan.days||{})[w];if(!p||p.t!=='train'||!(p.ex||[]).length)return '';return `<button class="chip ${planWd(d)===w?'on':''}" data-a="workoutprogram" data-w="${w}" aria-pressed="${planWd(d)===w}">${esc(WD_NAME[w])}${p.name?' · '+esc(p.name):''}</button>`}).join('')}</div>`:''}</div>`:''}
     ${L&&(L.rest||L.skip)?`<div class="card" style="margin-top:14px"><h3>Bu gün dinlenme veya atlama olarak işaretlenmiş</h3><p class="mut small">Bugün ekranından bu durumu değiştirerek antrenman başlatabilirsin.</p><button class="btn alt sm" data-a="workoutclose">Bugün ekranına dön</button></div>`:`<div class="card workout-progress"><div class="row between"><span class="mut small">İlerleme</span><b class="num">${completed} / ${total} set</b></div>${bar(total?completed/total*100:0,'var(--fat)')}</div>
     ${ex.length?`<div class="workout-nav" aria-label="Hareketler">${ex.map((x,i)=>`<button class="chip ${i===ix?'on':''}" data-a="workoutselect" data-e="${i}" ${i===ix?'aria-current="true"':''}>${i+1}. ${esc(x.n)}</button>`).join('')}</div>`:''}
     ${e?`<div class="card workout-exercise"><div class="mut small">Hareket ${ix+1} / ${ex.length}</div><h2 style="margin:3px 0 8px">${esc(e.n)}</h2>
@@ -3028,6 +3029,15 @@ const A={
     V.workoutMode=true;V.workoutIndex=0;window.scrollTo(0,0);render();
   },
   workoutclose(){V.workoutMode=false;render()},
+  workoutprogramopen(){V.workoutProgramOpen=!V.workoutProgramOpen;render()},
+  workoutprogram(ds){
+    const raw=String(ds.w),w=Number(raw),d=V.date,p=(S.plan&&S.plan.days||{})[w];
+    if(!/^[0-6]$/.test(raw)||!p||p.t!=='train'||!Array.isArray(p.ex)||!p.ex.length)return;
+    const over=S.plan.over=S.plan.over||{};if(w===parseD(d).getDay())delete over[d];else over[d]=w;
+    const day=getDay(d),L=day.lift||(day.lift={ex:[]});delete L.rest;delete L.skip;L.ex=Array.isArray(L.ex)?L.ex:[];
+    planExercises(d).forEach(x=>{if(!L.ex.some(e=>normEx(e.n)===normEx(x.n)))L.ex.push(x)});
+    persist('plan');save(d);V.workoutProgramOpen=false;V.workoutIndex=0;render();toast(WD_NAME[w]+' programı bu tarihe eklendi; mevcut kayıtlar korundu.',true);
+  },
   workoutselect(ds){const L=liftOf(V.date),i=+ds.e;if(!L||!L.ex||i<0||i>=L.ex.length)return;V.workoutIndex=i;window.scrollTo(0,0);render()},
   workoutaddset(ds){const L=liftOf(V.date),e=L&&L.ex&&L.ex[+ds.e];if(!e)return;const s=e.s||[];if(s.length>=30){toast('Bir harekete en fazla 30 set eklenebilir.',true);return}const last=s[s.length-1];s.push({w:last?last.w:'',r:''});e.s=s;save(V.date);render()},
   workoutdone(ds){
