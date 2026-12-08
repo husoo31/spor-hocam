@@ -1227,12 +1227,31 @@ function liftCard(d){
       <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:8px"><button class="chip" style="margin:0" data-a="setadd" data-e="${i}">＋ Set</button>${shape?`<button class="chip" style="margin:0" data-a="liftcompact" data-e="${i}">Tek satırda gir</button>`:''}</div>`}</div>`;
   }).join('');
   return `<div class="card"><div class="row between"><h3>🏋 ${esc(who)} antrenman${kind==='train'&&pd&&pd.name?' · '+esc(pd.name):''}</h3><span class="mut small num" id="liftsum">${liftSumTxt(d)}</span></div>
+    <button class="btn full" style="margin-top:12px" data-a="workoutopen">▶ Antrenman modunu aç</button>
     ${kind==='train'&&ex.some(e=>{const t=planTarget(d,e.n);return t&&t.r>0})?`<button class="btn alt full" style="margin-top:10px" data-a="plantickall">✅ Hepsini programdaki gibi yaptım</button><p class="mut small" style="margin:6px 0 0">Farklı yaptıysan sonra satırları düzelt; kilo ve tekrar kutuları programdaki hedefle dolar.</p>`:''}
     ${ex.length?restBar():''}${blocks||'<p class="mut small" style="margin:8px 0 0">Bir hareket ekleyerek başla.</p>'}
     <datalist id="exlist">${opts.map(n=>`<option value="${esc(n)}">`).join('')}</datalist>
     <div class="row" style="margin-top:14px"><input id="exnew" data-i="exnew" list="exlist" placeholder="Hareket ekle (örn. Squat)" aria-label="Hareket adı" autocomplete="off" maxlength="40"><button class="btn sm" style="min-width:70px" data-a="exadd">Ekle</button></div>
     <p class="mut small" style="margin:6px 0 0">Her sete <b>kaç kiloyla</b> yaptığını ve <b>kaç tekrar</b> yaptığını yaz; güç analizi bu kilolara göre hesaplanır. Vücut ağırlığıyla yapılan harekette (barfiks, şınav) kiloyu boş bırak.</p>
     <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:12px"><button class="chip" style="margin:0" data-a="liftreset">Bu günün antrenmanını sıfırla</button>${kind==='train'?`<button class="chip" style="margin:0" data-a="liftskip">⏭ ${d===TODAY?'Bugün':'Bu gün'} yapmadım</button>`:''}</div></div>`;
+}
+function viewWorkout(){
+  const d=V.date,L=liftOf(d),ex=L&&Array.isArray(L.ex)?L.ex:[],ix=Math.max(0,Math.min(V.workoutIndex||0,ex.length-1)),e=ex[ix];
+  const H=liftHistory(),h=e&&H[normEx(e.n)],before=h?h.s.filter(q=>q.d<d):[],prev=before[before.length-1],target=e&&planTarget(d,e.n);
+  const completed=ex.reduce((a,x)=>a+(x.s||[]).filter(s=>num(s.r)>0).length,0),total=ex.reduce((a,x)=>a+(x.s||[]).length,0);
+  const opts=[...Object.values(H).map(x=>x.name),...LIFT_COMMON.filter(n=>!H[normEx(n)])];
+  return `<div class="workout"><div class="row between"><div><div class="mut small">${esc(dlabel(d))}</div><h2 style="margin:2px 0 0">Antrenman modu</h2></div><button class="btn alt sm" data-a="workoutclose">Kapat</button></div>
+    ${L&&(L.rest||L.skip)?`<div class="card" style="margin-top:14px"><h3>Bu gün dinlenme veya atlama olarak işaretlenmiş</h3><p class="mut small">Bugün ekranından bu durumu değiştirerek antrenman başlatabilirsin.</p><button class="btn alt sm" data-a="workoutclose">Bugün ekranına dön</button></div>`:`<div class="card workout-progress"><div class="row between"><span class="mut small">İlerleme</span><b class="num">${completed} / ${total} set</b></div>${bar(total?completed/total*100:0,'var(--fat)')}</div>
+    ${ex.length?`<div class="workout-nav" aria-label="Hareketler">${ex.map((x,i)=>`<button class="chip ${i===ix?'on':''}" data-a="workoutselect" data-e="${i}" ${i===ix?'aria-current="true"':''}>${i+1}. ${esc(x.n)}</button>`).join('')}</div>`:''}
+    ${e?`<div class="card workout-exercise"><div class="mut small">Hareket ${ix+1} / ${ex.length}</div><h2 style="margin:3px 0 8px">${esc(e.n)}</h2>
+      ${target?`<div class="small mut">Hedef: ${target.s||3} set${target.r?' × '+target.r+' tekrar':''}${target.w?' · '+f1(target.w)+' kg':''}</div>`:''}
+      <div class="workout-previous small">${prev?`Son antrenman · ${esc(dmid(prev.d))}<br><b class="num">${prev.sets.map(setTxt).join(' · ')}</b>`:'Bu hareket için önceki kayıt yok.'}</div>
+      <div class="row between" style="margin-top:12px"><h3>Setler</h3><span class="mut small">Kilo boşsa vücut ağırlığı</span></div>
+      ${(e.s||[]).map((s,j)=>`<div class="workout-set"><span class="workout-number num">${j+1}</span><label>Kilo (kg)<input id="wmw${j}" inputmode="decimal" value="${s.w==null?'':esc(s.w)}" placeholder="—"></label><label>Tekrar<input id="wmr${j}" inputmode="numeric" value="${s.r==null?'':esc(s.r)}" placeholder="${target&&target.r?esc(target.r):'0'}"></label><button class="workout-check ${num(s.r)>0?'done':''}" data-a="workoutdone" data-e="${ix}" data-j="${j}" aria-label="${j+1}. seti ${num(s.r)>0?'güncelle':'tamamla'}">${num(s.r)>0?'✓':'Kaydet'}</button></div>`).join('')}
+      <button class="chip" data-a="workoutaddset" data-e="${ix}">＋ Set ekle</button>
+      <div class="workout-rest"><label for="wmrest">Set sonrası dinlenme</label><select id="wmrest" data-i="workoutrest">${[[60,'60 saniye'],[90,'90 saniye'],[120,'2 dakika'],[180,'3 dakika']].map(([v,l])=>`<option value="${v}" ${(V.workoutRest||90)===v?'selected':''}>${l}</option>`).join('')}</select><p class="note">Yeni bir set kaydedilince sayaç otomatik başlar.</p></div>
+      <div class="row between" style="margin-top:12px"><button class="btn alt sm" data-a="workoutselect" data-e="${ix-1}" ${ix===0?'disabled':''}>← Önceki</button><button class="btn alt sm" data-a="workoutselect" data-e="${ix+1}" ${ix===ex.length-1?'disabled':''}>Sonraki →</button></div></div>`:`<div class="card"><p class="mut small">Hareket ekleyerek antrenmanına başla.</p></div>`}
+    <div class="card"><label for="exnew">Hareket ekle</label><div class="row"><input id="exnew" data-i="exnew" list="exlist" placeholder="Örn. Squat" maxlength="40"><button class="btn sm" data-a="exadd">Ekle</button></div><datalist id="exlist">${opts.map(n=>`<option value="${esc(n)}">`).join('')}</datalist></div>`}</div>`;
 }
 function suppCard(d){
   const day=getDayRO(d),sup=day.sup||{};
@@ -1742,11 +1761,13 @@ function sleepCard(d){
   return h+'</div>';
 }
 function viewToday(){
+  if(V.workoutMode)return viewWorkout();
   const g=S.goals,d=V.date,t=totals(d),st=suppTotals(d),day=getDayRO(d),meals=day.meals||[];
   const burn=burnOf(d),bd=HB[d]||{},net=t.kcal-burn,left=g.kcal-net,over=left<0,deficit=g.tdee?g.tdee+burn-t.kcal:null,pct=g.kcal?Math.max(0,Math.min(100,Math.round(net/g.kcal*100))):0;
   // 0% mavi, hedefe yaklaştıkça sarı, %100'de kırmızı: halka doluluğu ve renk aynı veriyi anlatır.
   const ringColor=over?'var(--bad)':`hsl(${Math.round(210-pct*2.1)} 82% 52%)`;
   let h=dayNav();
+  h+=`<button class="btn alt full workout-launch" data-a="workoutopen">🏋 Antrenman modunu aç <span aria-hidden="true">→</span></button>`;
   h+=remBanner(d);
   if(V.undo)h+=`<div class="undo"><span>Silindi: ${esc(V.undo.m.name)}</span><button data-a="mundo">Geri al</button></div>`;
   if(!g.kcal){
@@ -2821,7 +2842,7 @@ async function offlineFallback(txt,err,nImg){
 
 /* ---------- eylemler ---------- */
 const A={
-  tab(ds){V.tab=ds.t;if(ds.st)V.st=ds.st;V.undo=null;if(ds.t!=='chat')V.chat.open=false;if(ds.t==='chat'&&!V.chat.booted)chatBoot();window.scrollTo(0,0);render()},
+  tab(ds){V.workoutMode=false;V.tab=ds.t;if(ds.st)V.st=ds.st;V.undo=null;if(ds.t!=='chat')V.chat.open=false;if(ds.t==='chat'&&!V.chat.booted)chatBoot();window.scrollTo(0,0);render()},
   day(ds){const n=addDays(V.date,+ds.n);if(n>TODAY)return;V.date=n;V.preview=null;V.err='';V.edit=null;V.undo=null;render()},
   open(ds){V.date=ds.d;V.tab='today';V.preview=null;V.edit=null;V.undo=null;window.scrollTo(0,0);render()},
   hmore(){V.hmore=true;render()},
@@ -2960,6 +2981,19 @@ const A={
   wadd(ds){const d=getDay(V.date);(d.water=d.water||[]).push(+ds.v);save(V.date);render()},
   wcustom(){const el=document.getElementById('wc'),v=num(el&&el.value);if(v<=0||v>5000){toast('Su miktarını 1-5000 ml arasında gir.');return}const d=getDay(V.date);(d.water=d.water||[]).push(r0(v));save(V.date);render()},
   /* antrenman */
+  workoutopen(){
+    V.workoutMode=true;V.workoutIndex=0;window.scrollTo(0,0);render();
+  },
+  workoutclose(){V.workoutMode=false;render()},
+  workoutselect(ds){const L=liftOf(V.date),i=+ds.e;if(!L||!L.ex||i<0||i>=L.ex.length)return;V.workoutIndex=i;window.scrollTo(0,0);render()},
+  workoutaddset(ds){const L=liftOf(V.date),e=L&&L.ex&&L.ex[+ds.e];if(!e)return;const s=e.s||[];if(s.length>=30){toast('Bir harekete en fazla 30 set eklenebilir.',true);return}const last=s[s.length-1];s.push({w:last?last.w:'',r:''});e.s=s;save(V.date);render()},
+  workoutdone(ds){
+    const L=liftOf(V.date),e=L&&L.ex&&L.ex[+ds.e],s=e&&e.s&&e.s[+ds.j];if(!s)return;
+    const weight=(document.getElementById('wmw'+ds.j)||{}).value||'',reps=(document.getElementById('wmr'+ds.j)||{}).value||'',w=num(weight),r=num(reps);
+    if(!/^\d+$/.test(reps.trim())||r<1||r>200||weight.trim()&&(!/^\d+(?:[.,]\d+)?$/.test(weight.trim())||w<0||w>1000)){toast('Tekrarı 1–200, kiloyu 0–1000 aralığında gir.',true);return}
+    const wasDone=num(s.r)>0;s.w=weight.trim()?w:'';s.r=r;save(V.date);render();
+    if(!wasDone){restStart(V.workoutRest||90);toast('Set kaydedildi; dinlenme başladı.',true)}else toast('Set güncellendi.',true);
+  },
   liftyes(){getDay(V.date).lift={ex:[]};save(V.date);render();setTimeout(()=>{const el=document.getElementById('exnew');if(el)el.focus()},50)},
   liftrest(){getDay(V.date).lift={rest:true};save(V.date);render()},
   liftreset(){
@@ -2975,7 +3009,7 @@ const A={
     const known=liftHistory()[normEx(n)];
     // geçmişi varsa set sayısı ve kilo geçen seferden önceden dolar (tekrar boş: girilmeyen set kayda sayılmaz); yoksa 3 boş set
     const ls=known&&known.s[known.s.length-1],cnt=ls?Math.min(10,ls.sets.length):3,w0=ls?(Math.max(...ls.sets.map(x=>x.w))||''):'';
-    d.lift.ex.push({n:known?known.name:n,s:Array.from({length:cnt},()=>({w:w0,r:''}))});save(V.date);render();
+    d.lift.ex.push({n:known?known.name:n,s:Array.from({length:cnt},()=>({w:w0,r:''}))});if(V.workoutMode)V.workoutIndex=d.lift.ex.length-1;save(V.date);render();
     const i=d.lift.ex.length-1;
     setTimeout(()=>{const f=document.querySelector(`[data-i="${w0===''?'cw':'cr'}"][data-e="${i}"]`);if(f)f.focus()},50);
   },
@@ -3414,6 +3448,7 @@ document.addEventListener('input',e=>{
   if(k==='food')V.food=t.value;
   else if(k==='chat'){V.chat.draft=t.value;t.style.height='auto';t.style.height=Math.min(120,Math.max(46,t.scrollHeight))+'px'}
   else if(k==='mealtype')V.mealType=t.value;
+  else if(k==='workoutrest'){const v=+t.value;if([60,90,120,180].includes(v))V.workoutRest=v}
   else if(k==='cdt'){V.cdType=t.value;const keys=(window.ATH?ATH.cardioFields(t.value):[]).map(f=>f.k);document.querySelectorAll('#cdextra [data-cdf]').forEach(el=>{el.hidden=!keys.includes(el.dataset.cdf)});cdPreview()}
   else if(k==='cdcalc')cdPreview();
   else if(k==='fsq'){V.fs.q=t.value;clearTimeout(fsT);fsT=setTimeout(fsRun,300)}

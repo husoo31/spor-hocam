@@ -289,6 +289,23 @@ input[type=checkbox]{width:22px;height:22px;min-height:0;padding:0;flex:none;acc
 .hring .rp b{font-size:16px;font-weight:600;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
 .hring .rp i{font-style:normal;font-size:9px;color:var(--mut);letter-spacing:0;align-self:center;transform:translateY(-1px)}
 
+/* ---------- antrenman modu ---------- */
+.workout-launch{justify-content:space-between;margin:0 0 12px}
+.workout-progress{margin:14px 0 10px}
+.workout-nav{display:flex;gap:6px;overflow-x:auto;padding:2px 0 8px;scrollbar-width:thin}
+.workout-nav .chip{flex:none;margin:0;white-space:nowrap}
+.workout-previous{margin-top:12px;padding:10px 12px;background:var(--soft);border-radius:12px;color:var(--mut)}
+.workout-previous b{color:var(--ink)}
+.workout-set{display:grid;grid-template-columns:28px minmax(0,1fr) minmax(0,1fr) auto;gap:8px;align-items:end;padding:10px 0;border-bottom:1px solid var(--line)}
+.workout-set label{margin:0;min-width:0}
+.workout-set input{margin-top:3px;padding:9px;min-height:46px}
+.workout-number{align-self:center;font-weight:600;color:var(--mut)}
+.workout-check{min-width:64px;min-height:46px;padding:8px;border-radius:12px;background:var(--ink);color:var(--bg);font-size:12px;font-weight:600}
+.workout-check.done{background:color-mix(in srgb,var(--fat) 18%,var(--card));color:var(--fat);font-size:20px}
+.workout-check:focus-visible{outline:2px solid var(--pro);outline-offset:2px}
+.workout-rest{margin-top:12px;padding:12px;background:var(--soft);border-radius:14px}
+.workout-rest select{background:var(--card)}
+
 /* ---------- veri görselleri ---------- */
 .bar{height:8px;background:var(--soft);border-radius:999px;overflow:hidden;margin-top:10px}
 .bar>i{display:block;height:100%;border-radius:999px;background:var(--kcal);transition:width .5s var(--ease-out)}
