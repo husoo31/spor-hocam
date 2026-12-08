@@ -86,6 +86,23 @@
     if (!(weight >= 20 && weight <= 400 && fatPercent > 0 && fatPercent <= 70)) return null;
     return 370 + 21.6 * weight * (1 - fatPercent / 100);
   }
+  // İki tam haftanın en az üç tartısı ve beş beslenme günü yoksa öneri üretilmez.
+  function weeklyCalorieReview({ currentWeights, previousWeights, currentFoodDays, previousFoodDays, target, currentKcal, tdee, bmr, goal }) {
+    const valid = a => (Array.isArray(a) ? a : []).map(num).filter(x => x >= 20 && x <= 400);
+    const a=valid(currentWeights), b=valid(previousWeights);
+    target=num(target); currentKcal=num(currentKcal); tdee=num(tdee); bmr=num(bmr);
+    if(a.length<3||b.length<3||num(currentFoodDays)<5||num(previousFoodDays)<5||!target||currentKcal<1000||currentKcal>6000||tdee<1000||bmr<=0)return null;
+    const avg=x=>x.reduce((sum,v)=>sum+v,0)/x.length, current=avg(a), previous=avg(b);
+    const reached=Math.abs(current-target)<=0.2||(previous-target)*(current-target)<=0||(goal==='cut'&&current<=target)||(goal==='bulk'&&current>=target)||goal==='keep';
+    let calculated=reached?Math.round(tdee):calorieAdjust({weight:current,target,tdee,bmr,goal:current>target?'cut':'bulk'}).kcal;
+    const rapidLoss=current-previous < -previous*0.01;
+    // Tek haftalık hızlı kayıpta daha fazla kısıtlama önermemek için mevcut hedefi taban al.
+    if(rapidLoss&&!reached)calculated=Math.max(currentKcal,calculated);
+    // Tek gözden geçirmede büyük sıçramaları önle; mevcut hedef zaten bazalın altındaysa düşürme.
+    const low=Math.max(1000,Math.min(currentKcal,bmr),currentKcal-150),high=Math.min(6000,currentKcal+150);
+    const proposed=Math.round(clamp(calculated,low,Math.max(low,high)));
+    return {current,previous,change:current-previous,reached,rapidLoss,proposed,calculated};
+  }
   function calorieAdjust({ weight, target, targetDate, today, tdee, bmr, goal }) {
     weight = num(weight); target = num(target); tdee = num(tdee); bmr = num(bmr);
     const floor = k => Math.round(Math.max(k, bmr));
@@ -240,5 +257,5 @@
     return [headers, ...rows].map(r => r.map(cell).join(sep)).join('\r\n') + '\r\n';
   }
 
-  return { CHK, readiness, readinessAdvice, deload, weightGoal, calorieAdjust, bodyFatBmr, proteinPlan, cardioStat, cardioFields, cardioDistance, cardioBurn, cardioEstimate, CARDIO, CARDIO_DETAIL, CARDIO_DEFAULT_SPEED, toCsv, parseRest, PRO_RANGE };
+  return { CHK, readiness, readinessAdvice, deload, weightGoal, calorieAdjust, bodyFatBmr, weeklyCalorieReview, proteinPlan, cardioStat, cardioFields, cardioDistance, cardioBurn, cardioEstimate, CARDIO, CARDIO_DETAIL, CARDIO_DEFAULT_SPEED, toCsv, parseRest, PRO_RANGE };
 });

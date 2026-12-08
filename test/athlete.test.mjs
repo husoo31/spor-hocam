@@ -9,6 +9,13 @@ const ok = (c, m) => { c ? pass++ : fail++; console.log((c ? '✓ ' : '✗ ') + 
 const m = { exports: {} };
 new Function('module', fs.readFileSync(path.join(root, 'public/athlete-util.js'), 'utf8'))(m);
 const A = m.exports;
+const weeklyInput={currentWeights:[79,79.2,79.1],previousWeights:[80,80.2,80.1],currentFoodDays:6,previousFoodDays:5,target:75,currentKcal:2200,tdee:2600,bmr:1700};
+const weekly=A.weeklyCalorieReview(weeklyInput);
+ok(weekly && Math.abs(weekly.current-79.1)<0.001 && Math.abs(weekly.change+1)<0.001, 'haftalık tartı ortalamaları ve değişim');
+ok(Math.abs(weekly.proposed-weeklyInput.currentKcal)<=150, 'haftalık öneri 150 kcal ile sınırlı');
+ok(A.weeklyCalorieReview({...weeklyInput,currentWeights:[79,79.2]})===null && A.weeklyCalorieReview({...weeklyInput,previousFoodDays:4})===null, 'eksik tartı veya yemek kaydıyla öneri yok');
+ok(A.weeklyCalorieReview({...weeklyInput,target:79.1}).reached, 'haftalık ortalamada hedefe ulaşma tespit edilir');
+ok(A.weeklyCalorieReview({...weeklyInput,currentWeights:[78,78,78],currentKcal:2400}).proposed>=2400, 'hızlı kayıpta kalori daha fazla düşürülmez');
 ok(Math.abs(A.bodyFatBmr(80, 20) - 1752.4) < 0.01, 'yağ oranından yağsız kütleye göre bazal harcama');
 ok(A.bodyFatBmr(80, 30) < A.bodyFatBmr(80, 20), 'yağ oranı artınca yağsız kütle tahmini azalır');
 ok(A.bodyFatBmr(80, 0) === null && A.bodyFatBmr(80, 71) === null && A.bodyFatBmr(0, 20) === null, 'geçersiz yağ oranı ve kilo reddedilir');
