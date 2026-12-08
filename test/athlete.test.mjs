@@ -9,6 +9,9 @@ const ok = (c, m) => { c ? pass++ : fail++; console.log((c ? '✓ ' : '✗ ') + 
 const m = { exports: {} };
 new Function('module', fs.readFileSync(path.join(root, 'public/athlete-util.js'), 'utf8'))(m);
 const A = m.exports;
+ok(Math.abs(A.bodyFatBmr(80, 20) - 1752.4) < 0.01, 'yağ oranından yağsız kütleye göre bazal harcama');
+ok(A.bodyFatBmr(80, 30) < A.bodyFatBmr(80, 20), 'yağ oranı artınca yağsız kütle tahmini azalır');
+ok(A.bodyFatBmr(80, 0) === null && A.bodyFatBmr(80, 71) === null && A.bodyFatBmr(0, 20) === null, 'geçersiz yağ oranı ve kilo reddedilir');
 
 // hazır oluş
 const best = A.readiness({ en: 5, sleepq: 5, mot: 5, sore: 1, stress: 1 });

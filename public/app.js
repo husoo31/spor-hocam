@@ -270,10 +270,15 @@ const waterGoal=()=>S.goals.water||r0(num(S.profile.weight)*35/50)*50||2500;
 const BASE_ACT=1.2;
 // güncel kilo: son 30 gündeki son tartı, yoksa profildeki kilo
 const curWeight=()=>{const a=weightPts(30);return a.length?a[a.length-1].v:num(S.profile.weight)};
+function estimatedBmr(p,w,h,a){
+  const fat=lastMeas('yag',TODAY),fresh=fat&&fat.d>=addDays(TODAY,-89);
+  const bmr=fresh&&window.ATH?ATH.bodyFatBmr(w,fat.v):null;
+  return {bmr:bmr||10*w+6.25*h-5*a+(p.sex==='m'?5:-161),fat:bmr?fat:null};
+}
 function calcGoals(){
   const p=S.profile,w=num(p.weight),h=num(p.height),a=num(p.age);
   if(!w||!h||!a)return false;
-  const bmr=10*w+6.25*h-5*a+(p.sex==='m'?5:-161);
+  const bmr=estimatedBmr(p,w,h,a).bmr;
   const tdee=bmr*(S.prefs.burnBase?BASE_ACT:num(p.act));
   // hedef kilo (ve tarih) varsa kalori ona göre; yoksa seçili hedefe göre (yağ yak −%20, kas +300). Yön hedef kilodan gelir ve Hedef seçimini günceller.
   const ca=window.ATH?ATH.calorieAdjust({weight:curWeight()||w,target:p.tw,targetDate:p.td,today:TODAY,tdee,bmr,goal:p.goal}):null;
@@ -1326,7 +1331,7 @@ function measCard(d){
   const m=getDayRO(d).meas||{},has=Object.keys(m).length,open=V.measOpen||has>0;
   if(!open)return `<div class="card"><div class="row between"><h3>📏 Vücut ölçüleri</h3><button class="chip" style="margin:0" data-a="measopen">Ölçü ekle</button></div><p class="mut small" style="margin:4px 0 0">Bel, göğüs, kol… Kilo yağ mı kas mı değişti, ölçüler gösterir (haftada bir yeter).</p></div>`;
   return `<div class="card"><h3>📏 Vücut ölçüleri · ${d===TODAY?'bugün':esc(dlabel(d))}</h3><div class="grid2" style="margin-top:8px">${MEAS.map(([k,l,u])=>{const lm=lastMeas(k,addDays(d,-1));return `<div><label for="ms${k}">${l} (${u})</label><input id="ms${k}" data-i="meas" data-k="${k}" inputmode="decimal" value="${m[k]?esc(m[k]):''}" placeholder="${lm?String(lm.v).replace('.',','):''}"></div>`}).join('')}</div>
-    <p class="mut small" style="margin:8px 0 0">Aynı yerden, sabah aç karnına ölç. Silik rakam geçen ölçümündür.</p></div>`;
+    <p class="mut small" style="margin:8px 0 0">Yağ oranını spor salonu ölçümünden girebilirsin. Son 90 günlük ölçüm kalori tahmininde kullanılır; elle belirlediğin hedef korunur. Silik rakam geçen ölçümündür.</p></div>`;
 }
 function proteinCard(d){
   if(!window.ATH)return '';
@@ -2443,7 +2448,8 @@ function setProfile(){
       <div><label for="g4">Yağ (g)</label><input id="g4" data-i="goal" data-k="fat" inputmode="numeric" value="${g.fat}"></div>
       <div><label for="g5">Su (ml)</label><input id="g5" data-i="goal" data-k="water" inputmode="numeric" value="${waterGoal()}"></div></div></div>`;
   }
-  return h+`<p class="note">Bu hesaplar genel formüllere dayanır (Mifflin-St Jeor). Sağlık sorunun varsa ya da hedefin agresifse bir doktor/diyetisyene danış.</p>`;
+  const fat=lastMeas('yag',TODAY),fresh=fat&&fat.d>=addDays(TODAY,-89);
+  return h+`<div class="card"><h3>Vücut yağ ölçümü</h3><p class="small mut">${fat?`Son kayıt: %${f1(fat.v)} · ${esc(dmid(fat.d))}${fresh?'':' (90 günden eski)'}.`:'Henüz yağ oranı kaydı yok.'} Bugün → Vücut ölçüleri bölümünden ölçüm tarihini seçerek yağ oranını gir.</p><button class="btn alt sm" data-a="measgo">Ölçüm gir</button><p class="note">Son 90 günlük ölçüm varsa hesaplama yağsız kütleye dayalı Katch–McArdle tahminini kullanır; yoksa Mifflin-St Jeor kullanılır. Salon cihazlarının ölçümü ve kalori sonucu tahmindir. Manuel hedefler otomatik değiştirilmez.</p></div><p class="note">Sağlık sorunun varsa ya da hedefin agresifse bir doktor/diyetisyene danış.</p>`;
 }
 function setPrefs(){
   const th=S.prefs.theme||'auto';
@@ -2472,7 +2478,7 @@ function setData(){
 function kcalFor(act){
   const p=S.profile,w=num(p.weight),h=num(p.height),a=num(p.age);
   if(!w||!h||!a)return null;
-  const bmr=10*w+6.25*h-5*a+(p.sex==='m'?5:-161),tdee=bmr*act;
+  const bmr=estimatedBmr(p,w,h,a).bmr,tdee=bmr*act;
   if(window.ATH)return ATH.calorieAdjust({weight:curWeight()||w,target:p.tw,targetDate:p.td,today:TODAY,tdee,bmr,goal:p.goal}).kcal;
   return r0(Math.max(tdee+(p.goal==='cut'?-Math.min(500,tdee*.2):p.goal==='bulk'?300:0),bmr));
 }
@@ -3383,6 +3389,13 @@ document.addEventListener('change',e=>{
   const t=e.target,k=t.dataset&&t.dataset.i;if(!k)return;
   if(k==='pickdate'||k==='hdate')jump(t.value);
   else if(k==='prof'&&(t.dataset.k==='tw'||t.dataset.k==='td'))onTargetChange();
+  else if(k==='meas'&&t.dataset.k==='yag'){
+    const value=t.value.trim(),v=num(value);
+    if(value&&!(v>0&&v<=70)){toast('Yağ oranını %0 ile %70 arasında gir.',true);return}
+    if(!num(S.profile.weight)||!num(S.profile.height)||!num(S.profile.age)){toast('Ölçüm kaydedildi; kalori hesabı için profilde yaş, boy ve kilo gerekli.',true);return}
+    if(S.goals.kcal&&S.goals.auto===false){toast('Ölçüm kaydedildi; elle belirlediğin kalori hedefi korundu.',true);return}
+    calcGoals();render();toast('Yağ ölçümüne göre günlük hedef güncellendi: '+S.goals.kcal+' kcal.',true);
+  }
   else if(k==='admdate'){if(t.value&&t.value<=TODAY){V.adm.date=t.value;render()}}
   else if(k==='import'&&t.files&&t.files[0]){importFile(t.files[0]);t.value=''}
   else if(k==='fimg'||k==='simg'){const files=Array.from(t.files||[]),kd=(t.dataset&&t.dataset.kind)||'label';t.value='';addImgs(k==='fimg'?'fimgs':'simgs',files,kd)}
@@ -3411,7 +3424,7 @@ document.addEventListener('input',e=>{
   else if(k==='hmonth'){V.hm=t.value;V.hmore=false;render()}
   else if(k==='pg'){const it=V.preview&&V.preview[+ds.ix],g=num(t.value);if(it&&g>0&&g<=5000){it.g=g;it.n=scaleN(it.baseN,g/it.baseG);updPv(+ds.ix)}}
   else if(k==='prof'){S.profile[ds.k]=t.value;persist('core')}
-  else if(k==='meas'){const d=getDay(V.date),v=num(t.value);d.meas=d.meas||{};if(t.value.trim()&&v>0&&v<=(ds.k==='yag'?70:300))d.meas[ds.k]=v;else delete d.meas[ds.k];if(!Object.keys(d.meas).length)delete d.meas;save(V.date)}
+  else if(k==='meas'){const d=getDay(V.date),v=num(t.value);d.meas=d.meas||{};if(t.value.trim()&&v>0&&v<=(ds.k==='yag'?70:300))d.meas[ds.k]=v;else if(!t.value.trim())delete d.meas[ds.k];else return;if(!Object.keys(d.meas).length)delete d.meas;save(V.date)}
   else if(k==='rem'){S.prefs.rem=S.prefs.rem||{};if(t.value==='')delete S.prefs.rem[ds.k];else S.prefs.rem[ds.k]=t.value;persist('core');if(ds.k==='weighDay'||ds.k==='water')remTick()}
   else if(k==='rir'){const L=liftOf(V.date),e=L&&L.ex&&L.ex[+ds.e];if(e){if(t.value==='')delete e.rir;else e.rir=Math.max(0,Math.min(4,Math.round(num(t.value))));save(V.date)}}
   else if(k==='goal'){S.goals[ds.k]=num(t.value);if(ds.k!=='water')S.goals.auto=false;persist('core')}

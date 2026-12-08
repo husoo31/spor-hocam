@@ -81,6 +81,11 @@
      Hedef kilo (ve varsa tarih) → haftalık hız → günlük kalori açığı/fazlası (1 kg ≈ 7700 kcal).
      Hız güvenli sınırlarda tutulur: verirken en çok %1, alırken en çok %0,5 vücut ağırlığı / hafta; günlük açık en çok TDEE'nin %25'i (ve 1000 kcal),
      fazla en çok %20'si. Kalori bazal metabolizmanın altına inmez. Hedef yoksa eski davranış: yağ yakma -%20 (en çok 500), kas +300. */
+  function bodyFatBmr(weight, fatPercent) {
+    weight = num(weight); fatPercent = num(fatPercent);
+    if (!(weight >= 20 && weight <= 400 && fatPercent > 0 && fatPercent <= 70)) return null;
+    return 370 + 21.6 * weight * (1 - fatPercent / 100);
+  }
   function calorieAdjust({ weight, target, targetDate, today, tdee, bmr, goal }) {
     weight = num(weight); target = num(target); tdee = num(tdee); bmr = num(bmr);
     const floor = k => Math.round(Math.max(k, bmr));
@@ -235,5 +240,5 @@
     return [headers, ...rows].map(r => r.map(cell).join(sep)).join('\r\n') + '\r\n';
   }
 
-  return { CHK, readiness, readinessAdvice, deload, weightGoal, calorieAdjust, proteinPlan, cardioStat, cardioFields, cardioDistance, cardioBurn, cardioEstimate, CARDIO, CARDIO_DETAIL, CARDIO_DEFAULT_SPEED, toCsv, parseRest, PRO_RANGE };
+  return { CHK, readiness, readinessAdvice, deload, weightGoal, calorieAdjust, bodyFatBmr, proteinPlan, cardioStat, cardioFields, cardioDistance, cardioBurn, cardioEstimate, CARDIO, CARDIO_DETAIL, CARDIO_DEFAULT_SPEED, toCsv, parseRest, PRO_RANGE };
 });
