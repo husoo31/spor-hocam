@@ -1763,7 +1763,25 @@ function viewToday(){
   const history=liftHistory();
   const records=Object.values(history).filter(x=>{const current=x.s.filter(q=>q.d===d),before=x.s.filter(q=>q.d<d);return current.length&&before.length&&bestOf(current.flatMap(q=>q.sets))>Math.max(...before.map(q=>bestOf(q.sets)))}).length;
   const overviewMetrics=[['Kalori',t.kcal,'kcal',g.kcal,'var(--carb)'],['Protein',t.protein,'g',g.protein,'var(--pro)'],['Su',waterSum(d),'ml',waterGoal(),'var(--water)']];
-  h+=`<section class="daily-overview" aria-label="Günlük özet"><div class="overview-head"><div><span class="overview-kicker">GÜNLÜK TAKİP</span><h2>Günün özeti</h2></div><span class="overview-date">${esc(dlabel(d))}</span></div><div class="overview-grid">${overviewMetrics.map(([label,value,unit,goal,color])=>`<div class="overview-metric" style="--metric-color:${color}"><span class="overview-label"><i aria-hidden="true"></i>${label}</span><strong>${r0(value).toLocaleString('tr-TR')} <small>${unit}</small></strong><small>${goal?'Hedef '+r0(goal).toLocaleString('tr-TR')+' '+unit:'Hedef belirlenmedi'}</small><div class="overview-track" aria-hidden="true"><i style="width:${goal?Math.min(100,Math.max(0,value/goal*100)):0}%"></i></div></div>`).join('')}<div class="overview-metric overview-training"><span class="overview-label"><i aria-hidden="true"></i>Antrenman</span><strong>${doneSets} <small>set</small></strong><small>${doneSets?'Kaydedildi':'Henüz kayıt yok'}</small><div class="overview-track" aria-hidden="true"><i style="width:${doneSets?'100':'0'}%"></i></div></div></div><div class="quick-actions"><button data-a="quickfood"><span aria-hidden="true">＋</span> Öğün ekle</button><button data-a="wadd" data-v="200"><span aria-hidden="true">＋</span> 200 ml su</button></div><p class="overview-week"><span class="overview-week-icon" aria-hidden="true">↗</span><span>Son 7 gün <b>${trainingDays} antrenman günü</b>${records?' · '+records+' harekette kişisel rekor':''}</span></p></section>`;
+  h+=`<section class="daily-overview" aria-label="Günlük özet">
+    <div class="overview-head"><div><span class="overview-kicker">GÜNLÜK TAKİP</span><h2>Günün özeti</h2></div><span class="overview-date">${esc(dlabel(d))}</span></div>
+    <div class="overview-grid">
+      ${overviewMetrics.map(([label,value,unit,goal,color])=>`<div class="overview-metric" style="--metric-color:${color}">
+        <span class="overview-label"><i aria-hidden="true"></i>${label}</span>
+        <strong>${r0(value).toLocaleString('tr-TR')} <small>${unit}</small></strong>
+        <small>${goal?'Hedef '+r0(goal).toLocaleString('tr-TR')+' '+unit:'Hedef belirlenmedi'}</small>
+        <div class="overview-track" aria-hidden="true"><i style="--progress:${goal?Math.min(1,Math.max(0,value/goal)):0}"></i></div>
+      </div>`).join('')}
+      <div class="overview-metric overview-training">
+        <span class="overview-label"><i aria-hidden="true"></i>Antrenman</span>
+        <strong>${doneSets} <small>set</small></strong>
+        <small>${doneSets?'Kaydedildi':'Henüz kayıt yok'}</small>
+        <div class="overview-track" aria-hidden="true"><i style="--progress:${doneSets?1:0}"></i></div>
+      </div>
+    </div>
+    <div class="quick-actions"><button data-a="quickfood"><span aria-hidden="true">＋</span> Öğün ekle</button><button data-a="wadd" data-v="200"><span aria-hidden="true">＋</span> 200 ml su</button></div>
+    <p class="overview-week"><span class="overview-week-icon" aria-hidden="true">↗</span><span>Son 7 gün <b>${trainingDays} antrenman günü</b>${records?' · '+records+' harekette kişisel rekor':''}</span></p>
+  </section>`;
   h+=remBanner(d);
   if(V.undo)h+=`<div class="undo"><span>Silindi: ${esc(V.undo.m.name)}</span><button data-a="mundo">Geri al</button></div>`;
   if(!g.kcal){

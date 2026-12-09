@@ -7,6 +7,8 @@
   const reduce = matchMedia('(prefers-reduced-motion: reduce)');
   let lastKey = null;
   let lastPill = null;
+  let lastOverview = null;
+  let overviewMetrics = [];
   let enterT = 0;
   let scrollT = 0;
 
@@ -73,6 +75,44 @@
     requestAnimationFrame(tick);
   }
 
+  function syncOverview(screenChanged) {
+    const overview = app.querySelector('.daily-overview');
+    if (overview === lastOverview) return;
+    const entering = screenChanged || !lastOverview;
+    lastOverview = overview;
+    if (!overview || reduce.matches || !overview.animate) {
+      overviewMetrics = [];
+      return;
+    }
+
+    const easing = 'cubic-bezier(.23,1,.32,1)';
+    if (entering) {
+      overview.querySelectorAll('.overview-head, .overview-metric, .quick-actions, .overview-week').forEach((el, i) => {
+        el.animate([{opacity: .35, transform: 'translateY(8px)'}, {opacity: 1, transform: 'none'}],
+          {duration: 280, delay: i * 26, easing, fill: 'backwards'});
+      });
+    }
+
+    // Tam yeniden çizimde ilerleme çubuğunu ekrandaki son konumundan sürdür.
+    overviewMetrics = [...overview.querySelectorAll('.overview-metric')].map((metric, i) => {
+      const bar = metric.querySelector('.overview-track i');
+      const value = metric.querySelector('strong');
+      const target = Number(bar.style.getPropertyValue('--progress'));
+      const prior = entering ? null : overviewMetrics[i];
+      const progress = prior?.animation?.effect.getComputedTiming().progress ?? 1;
+      const from = prior ? prior.from + (prior.target - prior.from) * progress : entering ? 0 : target;
+      const animation = from === target ? null : bar.animate(
+        [{transform: `scaleX(${from})`}, {transform: `scaleX(${target})`}],
+        {duration: 340, delay: entering ? 50 + i * 26 : 0, easing, fill: 'backwards'},
+      );
+      if (prior && prior.text !== value.textContent) {
+        value.animate([{opacity: .6, transform: 'translateY(3px)'}, {opacity: 1, transform: 'none'}],
+          {duration: 220, easing});
+      }
+      return {from, target, animation, text: value.textContent};
+    });
+  }
+
   function syncHeader() {
     const head = app.querySelector('.svw');
     if (head) head.classList.toggle('scrolled', scrollY > 4);
@@ -82,6 +122,7 @@
     const key = screenKey();
     const changed = key !== lastKey;
     if (changed) { enter(); countUp(); }
+    syncOverview(changed);
     placePill(changed);
     lastKey = key;
     syncHeader();
