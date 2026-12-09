@@ -1,5 +1,5 @@
 // Spor Hocam servis çalışanı: arayüzü önbelleğe alır (çevrimdışı açılır), API isteklerine dokunmaz.
-const CACHE = 'sh-shell-v47';
+const CACHE = 'sh-shell-v50';
 const SHELL = ['/', '/app.js', '/design.js', '/barcode-util.js', '/drinks-util.js', '/athlete-util.js', '/changelog-data.js', '/style.css', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png'];
 
 self.addEventListener('install', e => {

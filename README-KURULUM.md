@@ -32,6 +32,7 @@ test/*.test.mjs      testler:  node test/server.test.mjs, test/ref.test.mjs, tes
 4. **Domains:** `https://spor.SENIN-ALAN-ADIN.com` (DNS'i sunucu IP'sine yönlendirdin; Coolify sertifikayı otomatik alır).
 5. **Persistent Storage → Add (Volume):** Name `spor-data`, **Destination Path `/data`**.
    > Bunu deploy etmeden ÖNCE ekle. Eklemezsen her güncellemede veritabanı silinir.
+   > Sohbet oturumları, mesajlar ve fotoğraf önizlemeleri de `/data/spor.db` içindedir; güncellemelerde aynı volume'u yeniden bağla. `/data/backups` aynı volume'da tutulur, ayrıca harici yedek alın. Volume'un varlığını Coolify üzerinden doğrulamadan sohbetlerin deploy sonrasında korunacağını varsayma. Sohbette kullanıcı başına en fazla 200 oturum ve oturum başına 600 mesaj sınırı vardır.
 6. **Environment Variables:** `.env.example` içindekileri gir. En az:
    - `INVITE_CODE`: uzun, tahmin edilmesi zor bir kod (kayıt olurken istenir)
    - `GEMINI_API_KEY`: https://aistudio.google.com/apikey adresinden ücretsiz

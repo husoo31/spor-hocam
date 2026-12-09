@@ -1242,15 +1242,15 @@ function viewWorkout(){
   const opts=[...Object.values(H).map(x=>x.name),...LIFT_COMMON.filter(n=>!H[normEx(n)])];
   return `<div class="workout">${dayNav()}<div class="row between"><h2 style="margin:2px 0 0">Antrenman modu</h2><button class="btn alt sm" data-a="workoutclose">Kapat</button></div>
     ${planActive()?`<div class="card" style="margin-top:14px"><div class="row between"><h3>📅 Yapılacak program</h3><button class="btn alt sm" data-a="workoutprogramopen" aria-expanded="${!!V.workoutProgramOpen}">${V.workoutProgramOpen?'Kapat':'Program seç'}</button></div><p class="small mut">${esc(dlabel(d))} kaydı · ${esc(WD_NAME[planWd(d)])} programı${planDay(d)&&planDay(d).name?' · '+esc(planDay(d).name):''}</p><p class="note">Örneğin cuma günü pazartesi programını seçebilirsin; kayıt tarihi cuma kalır ve diğer gün değişmez.</p>${V.workoutProgramOpen?`<div class="btnrow">${WD_ORDER.map(w=>{const p=(S.plan.days||{})[w];if(!p||p.t!=='train'||!(p.ex||[]).length)return '';return `<button class="chip ${planWd(d)===w?'on':''}" data-a="workoutprogram" data-w="${w}" aria-pressed="${planWd(d)===w}">${esc(WD_NAME[w])}${p.name?' · '+esc(p.name):''}</button>`}).join('')}</div>`:''}</div>`:''}
-    ${L&&(L.rest||L.skip)?`<div class="card" style="margin-top:14px"><h3>Bu gün dinlenme veya atlama olarak işaretlenmiş</h3><p class="mut small">Bugün ekranından bu durumu değiştirerek antrenman başlatabilirsin.</p><button class="btn alt sm" data-a="workoutclose">Bugün ekranına dön</button></div>`:`<div class="card workout-progress"><div class="row between"><span class="mut small">İlerleme</span><b class="num">${completed} / ${total} set</b></div>${bar(total?completed/total*100:0,'var(--fat)')}</div>
+    ${L&&(L.rest||L.skip)?`<div class="card" style="margin-top:14px"><h3>Bu gün dinlenme veya atlama olarak işaretlenmiş</h3><p class="mut small">İstersen bu durumu değiştirip antrenman başlatabilirsin.</p><button class="btn alt sm" data-a="workoutresume">Antrenman başlat</button></div>`:`<div class="card workout-progress"><div class="row between"><span class="mut small">İlerleme</span><b class="num">${completed} / ${total} set</b></div>${bar(total?completed/total*100:0,'var(--fat)')}</div>
     ${ex.length?`<div class="workout-nav" aria-label="Hareketler">${ex.map((x,i)=>`<button class="chip ${i===ix?'on':''}" data-a="workoutselect" data-e="${i}" ${i===ix?'aria-current="true"':''}>${i+1}. ${esc(x.n)}</button>`).join('')}</div>`:''}
     ${e?`<div class="card workout-exercise"><div class="mut small">Hareket ${ix+1} / ${ex.length}</div><h2 style="margin:3px 0 8px">${esc(e.n)}</h2>
       ${target?`<div class="small mut">Hedef: ${target.s||3} set${target.r?' × '+target.r+' tekrar':''}${target.w?' · '+f1(target.w)+' kg':''}</div>`:''}
       <div class="workout-previous small">${prev?`Son antrenman · ${esc(dmid(prev.d))}<br><b class="num">${prev.sets.map(setTxt).join(' · ')}</b>`:'Bu hareket için önceki kayıt yok.'}</div>
       <div class="row between" style="margin-top:12px"><h3>Setler</h3><span class="mut small">Kilo boşsa vücut ağırlığı</span></div>
-      ${(e.s||[]).map((s,j)=>`<div class="workout-set"><span class="workout-number num">${j+1}</span><label>Kilo (kg)<input id="wmw${j}" inputmode="decimal" value="${s.w==null?'':esc(s.w)}" placeholder="—"></label><label>Tekrar<input id="wmr${j}" inputmode="numeric" value="${s.r==null?'':esc(s.r)}" placeholder="${target&&target.r?esc(target.r):'0'}"></label><button class="workout-check ${num(s.r)>0?'done':''}" data-a="workoutdone" data-e="${ix}" data-j="${j}" aria-label="${j+1}. seti ${num(s.r)>0?'güncelle':'tamamla'}">${num(s.r)>0?'✓':'Kaydet'}</button></div>`).join('')}
+      ${(e.s||[]).map((s,j)=>`<div class="workout-set ${num(s.r)>0?'is-done':''}"><span class="workout-number num">${j+1}</span><label>Kilo (kg)<input id="wmw${j}" inputmode="decimal" value="${s.w==null?'':esc(s.w)}" placeholder="—"></label><label>Tekrar<input id="wmr${j}" inputmode="numeric" value="${s.r==null?'':esc(s.r)}" placeholder="${target&&target.r?esc(target.r):'0'}"></label><button class="workout-check ${num(s.r)>0?'done':''}" data-a="workoutdone" data-e="${ix}" data-j="${j}" aria-label="${j+1}. seti ${num(s.r)>0?'güncelle':'tamamla'}">${num(s.r)>0?'✓':'Kaydet'}</button></div>`).join('')}
       <button class="chip" data-a="workoutaddset" data-e="${ix}">＋ Set ekle</button>
-      <div class="workout-rest"><label for="wmrest">Set sonrası dinlenme</label><select id="wmrest" data-i="workoutrest">${[[60,'60 saniye'],[90,'90 saniye'],[120,'2 dakika'],[180,'3 dakika']].map(([v,l])=>`<option value="${v}" ${(V.workoutRest||90)===v?'selected':''}>${l}</option>`).join('')}</select><p class="note">Yeni bir set kaydedilince sayaç otomatik başlar.</p></div>
+      <div class="workout-rest"><label for="wmrest">Set sonrası dinlenme</label><select id="wmrest" data-i="workoutrest">${[[60,'60 saniye'],[90,'90 saniye'],[120,'2 dakika'],[180,'3 dakika']].map(([v,l])=>`<option value="${v}" ${(V.workoutRest||90)===v?'selected':''}>${l}</option>`).join('')}</select><p class="note">Yeni bir set kaydedilince sayaç otomatik başlar.</p>${restBar()}</div>
       <div class="row between" style="margin-top:12px"><button class="btn alt sm" data-a="workoutselect" data-e="${ix-1}" ${ix===0?'disabled':''}>← Önceki</button><button class="btn alt sm" data-a="workoutselect" data-e="${ix+1}" ${ix===ex.length-1?'disabled':''}>Sonraki →</button></div></div>`:`<div class="card"><p class="mut small">Hareket ekleyerek antrenmanına başla.</p></div>`}
     <div class="card"><label for="exnew">Hareket ekle</label><div class="row"><input id="exnew" data-i="exnew" list="exlist" placeholder="Örn. Squat" maxlength="40"><button class="btn sm" data-a="exadd">Ekle</button></div><datalist id="exlist">${opts.map(n=>`<option value="${esc(n)}">`).join('')}</datalist></div>`}</div>`;
 }
@@ -1767,8 +1767,17 @@ function viewToday(){
   const burn=burnOf(d),bd=HB[d]||{},net=t.kcal-burn,left=g.kcal-net,over=left<0,deficit=g.tdee?g.tdee+burn-t.kcal:null,pct=g.kcal?Math.max(0,Math.min(100,Math.round(net/g.kcal*100))):0;
   // 0% mavi, hedefe yaklaştıkça sarı, %100'de kırmızı: halka doluluğu ve renk aynı veriyi anlatır.
   const ringColor=over?'var(--bad)':`hsl(${Math.round(210-pct*2.1)} 82% 52%)`;
-  let h=dayNav();
-  h+=`<button class="btn alt full workout-launch" data-a="workoutopen">🏋 Antrenman modunu aç <span aria-hidden="true">→</span></button>`;
+  const todayPlan=planDay(d),todayKind=planKind(d);
+  const workoutDetail=todayKind==='train'?(todayPlan.name||'Programın hazır'):todayKind==='rest'?'Bugün dinlenme günü':'Kendi antrenmanını oluştur';
+  let h=`<div class="today-heading"><div><span class="today-eyebrow">GÜNLÜK TAKİP</span><h1>Gününe odaklan.</h1><p>Beslenmen ve antrenmanın bir arada.</p></div></div>`+dayNav();
+  h+=`<button class="workout-launch" data-a="workoutopen"><span class="workout-launch-icon" aria-hidden="true">↗</span><span class="workout-launch-copy"><span class="workout-launch-label">ANTRENMAN</span><strong>Antrenman modunu aç</strong><span>${esc(workoutDetail)}</span></span><span class="workout-launch-arrow" aria-hidden="true">→</span></button>`;
+  const doneSets=((day.lift&&day.lift.ex)||[]).reduce((n,e)=>n+(e.s||[]).filter(s=>num(s.r)>0).length,0);
+  const weekDays=Array.from({length:7},(_,i)=>addDays(d,-i));
+  const trainingDays=weekDays.filter(x=>((liftOf(x)||{}).ex||[]).some(e=>(e.s||[]).some(s=>num(s.r)>0))).length;
+  const history=liftHistory();
+  const records=Object.values(history).filter(x=>{const current=x.s.filter(q=>q.d===d),before=x.s.filter(q=>q.d<d);return current.length&&before.length&&bestOf(current.flatMap(q=>q.sets))>Math.max(...before.map(q=>bestOf(q.sets)))}).length;
+  const overviewMetrics=[['Kalori',t.kcal,'kcal',g.kcal,'var(--carb)'],['Protein',t.protein,'g',g.protein,'var(--pro)'],['Su',waterSum(d),'ml',waterGoal(),'var(--water)']];
+  h+=`<section class="daily-overview" aria-label="Günlük özet"><div class="overview-head"><div><span class="overview-kicker">GÜNLÜK TAKİP</span><h2>Günün özeti</h2></div><span class="overview-date">${esc(dlabel(d))}</span></div><div class="overview-grid">${overviewMetrics.map(([label,value,unit,goal,color])=>`<div class="overview-metric" style="--metric-color:${color}"><span class="overview-label"><i aria-hidden="true"></i>${label}</span><strong>${r0(value).toLocaleString('tr-TR')} <small>${unit}</small></strong><small>${goal?'Hedef '+r0(goal).toLocaleString('tr-TR')+' '+unit:'Hedef belirlenmedi'}</small><div class="overview-track" aria-hidden="true"><i style="width:${goal?Math.min(100,Math.max(0,value/goal*100)):0}%"></i></div></div>`).join('')}<div class="overview-metric overview-training"><span class="overview-label"><i aria-hidden="true"></i>Antrenman</span><strong>${doneSets} <small>set</small></strong><small>${doneSets?'Kaydedildi':'Henüz kayıt yok'}</small><div class="overview-track" aria-hidden="true"><i style="width:${doneSets?'100':'0'}%"></i></div></div></div><div class="quick-actions"><button data-a="quickfood"><span aria-hidden="true">＋</span> Öğün ekle</button><button data-a="wadd" data-v="200"><span aria-hidden="true">＋</span> 200 ml su</button></div><p class="overview-week"><span class="overview-week-icon" aria-hidden="true">↗</span><span>Son 7 gün <b>${trainingDays} antrenman günü</b>${records?' · '+records+' harekette kişisel rekor':''}</span></p></section>`;
   h+=remBanner(d);
   if(V.undo)h+=`<div class="undo"><span>Silindi: ${esc(V.undo.m.name)}</span><button data-a="mundo">Geri al</button></div>`;
   if(!g.kcal){
@@ -1802,7 +1811,7 @@ function viewToday(){
   h+=checkinCard(d);
   h+=sleepCard(d);
   h+=waterCard(d);
-  h+=`<div class="card"><h3>Ne yedin?</h3>
+  h+=`<div class="card" id="food-card"><h3>Ne yedin?</h3>
     <p class="mut small" style="margin:4px 0 8px">Doğal yaz: “2 yumurta, 1 dilim tam buğday ekmeği, bir bardak süt”. Gramaj ya da etiket değeri yazarsan aynen kullanırım.</p>
     <textarea data-i="food" placeholder="Yediklerini buraya yaz…">${esc(V.food)}</textarea>
     ${thumbs('fimgs')}
@@ -1839,6 +1848,7 @@ function viewToday(){
     <div class="row" style="margin-top:10px"><button class="btn alt grow" data-a="pcancel">İptal</button><button class="btn grow" data-a="padd">${dlabel(d)} ekle</button></div>
     <p class="note" style="margin-top:8px">Değerler tahmindir; en büyük hata kaynağı porsiyon miktarıdır. Kesin sonuç için tartı ve etiket kullan.</p></div>`;
   }
+  if(!meals.length)h+=`<div class="card meal-empty"><h3>Henüz öğün eklenmedi</h3><p>İlk öğününü ekleyerek günlük takibine başla.</p><button class="btn alt sm" data-a="quickfood">Öğün ekle</button></div>`;
   if(meals.length){
     h+=`<h2>Öğünler</h2>`;
     MEAL_TYPES.forEach(gn=>{
@@ -1853,7 +1863,7 @@ function viewToday(){
     });
   }
   h+=injBanner();
-  h+=liftCard(d);
+  // Antrenman ayrıntıları yalnızca Spor Modu içinde girilir; ana ekranda üstteki giriş düğmesi yeterlidir.
   h+=swapCard(d);
   h+=cardioCard(d);
   h+=measCard(d);   // antrenman: yemek bölümünün (Ne yedin? ve Öğünler) altında
@@ -1900,7 +1910,7 @@ function viewChat(){
     :`${esc(chatModelName(c.model))} · hata verirse en hızlı yedek devreye girer`)
     +(c.imgs.length&&selModel&&selModel.image===false?' · bu model fotoğraf okuyamaz, fotoğraflı mesajda uygun model seçilir':'');
   const list=groups.length?groups.map(g=>`<div class="cgroup"><div class="cgroup-t">${esc(g.label)}</div>${g.items.map(s=>`<div class="csess ${s.id===c.sid?'on':''}" data-a="chatopen" data-id="${esc(s.id)}" role="button" tabindex="0">
-      <span class="csess-ico" aria-hidden="true">💬</span>
+      <span class="csess-ico" aria-hidden="true">◌</span>
       <span class="csess-main"><span class="csess-t">${esc(s.title||'Sohbet')}</span>${s.preview?`<span class="csess-p">${esc(s.preview)}</span>`:''}</span>
       <button class="ghost csess-x" data-a="chatdel" data-id="${esc(s.id)}" aria-label="Sohbeti sil" title="Sil">✕</button>
     </div>`).join('')}</div>`).join(''):`<div class="cside-empty">Henüz sohbet yok.<br>İlk mesajınla yeni bir sohbet başlat.</div>`;
@@ -1911,15 +1921,15 @@ function viewChat(){
       <button class="btn cnew" data-a="chatnew">＋ Yeni sohbet</button>
       <button class="ghost cside-close" data-a="chatside" aria-label="Paneli kapat">✕</button>
     </div>
-    <div class="cside-head">Geçmiş</div>
+    <div class="cside-head">Sohbet geçmişi <span>${c.sessions.length}</span></div>
     <div class="cside-list">${c.loading?`<div class="cside-load"><span class="skel"></span><span class="skel"></span><span class="skel"></span></div>`:list}</div>
-    <div class="cside-foot"><span class="mut small">Sohbetlerin hesabına kaydedilir; güncellemede silinmez.</span></div>
+    <div class="cside-foot"><span class="mut small">Sohbetlerin hesabına kaydedilir.</span></div>
   </aside>
   <div class="cside-scrim" data-a="chatside" aria-hidden="true"></div>
   <div class="cmain">
     <header class="ctop">
-      <button class="ghost cmenu" data-a="chatside" aria-label="Sohbet geçmişi" aria-expanded="${c.open}">☰</button>
-      <div class="ctop-t"><div class="ctitle">${esc(title)}</div><div class="mut small">${off?'Yapay zekâ kapalı':'Spor, beslenme ve antrenman koçun'}</div></div>
+      <button class="ghost cmenu" data-a="chatside" aria-label="Sohbet geçmişi" aria-expanded="${c.open}" aria-controls="chatside">☰</button>
+      <div class="chat-avatar" aria-hidden="true">✳</div><div class="ctop-t"><div class="ctitle">${esc(title)}</div><div class="chat-status"><i aria-hidden="true"></i>${off?'Yapay zekâ kapalı':'Spor Hocam · AI asistanın'}</div></div>
       <button class="ghost ctop-new" data-a="chatnew" aria-label="Yeni sohbet" title="Yeni sohbet">＋</button>
     </header>
     <div class="chatbox" id="chatbox" role="log" aria-live="polite" aria-label="Sohbet mesajları">`;
@@ -1928,12 +1938,12 @@ function viewChat(){
 
   if(c.loadingMsgs){
     h+=`<div class="cmsg-load"><span class="skel wide"></span><span class="skel"></span><span class="skel wide"></span></div>`;
-  }else if(!c.msgs.length&&!off){
+  }else if(!c.msgs.length){
     h+=`<div class="chatstart">
-      <div class="chatstart-ico" aria-hidden="true">🤖</div>
-      <h3>${c.sid?'Bu sohbet boş':'Sana nasıl yardımcı olabilirim?'}</h3>
-      <p class="mut small">Boy, kilo, hedeflerin ve günlük verilerin modele otomatik iletilir. Aşağıdan bir soru seçebilir ya da kendin yazabilirsin.</p>
-      <div class="chatsug">${CHAT_SUGG.map(q=>`<button class="chip" data-a="chatsug" data-t="${esc(q)}">${esc(q)}</button>`).join('')}</div>
+      <div class="chatstart-ico" aria-hidden="true">✳</div>
+      <div class="chatstart-label">SPOR HOCAM AI</div><h3>${c.sid?'Bu sohbet boş':'Birlikte daha ileriye.'}</h3>
+      <p class="mut small">Antrenmanından beslenmene, aklındaki her şeyi sor. Boy, kilo, hedeflerin ve günlük verilerin yanıt oluşturmak için modele otomatik iletilir.</p>
+      ${off?'':`<div class="chatsug">${CHAT_SUGG.map(q=>`<button class="chip" data-a="chatsug" data-t="${esc(q)}">${esc(q)} <span aria-hidden="true">↗</span></button>`).join('')}</div>`}
     </div>`;
   }
 
@@ -1941,7 +1951,7 @@ function viewChat(){
     const user=m.role==='user';
     const pics=(Array.isArray(m.images)&&m.images.length)?`<div class="msgimgs">${m.images.slice(0,4).map((src,i)=>`<img src="${esc(src)}" alt="Fotoğraf ${i+1}" loading="lazy">`).join('')}</div>`:'';
     const meta=user?'':`<div class="msgmeta"><span class="mdot" aria-hidden="true"></span>${esc(chatModelName(m.model))}${m.ms?` · ${esc(chatDur(m.ms))}`:''}</div>`;
-    return `<div class="msg ${user?'user':'ai'}">${pics}${m.content?`<div class="bubble">${esc(m.content)}</div>`:''}${meta}</div>`;
+    return `<div class="msg ${user?'user':'ai'}">${!user?'<div class="msg-author"><span aria-hidden="true">✳</span> Spor Hocam</div>':''}${pics}${m.content?`<div class="bubble">${esc(m.content)}</div>`:''}${meta}</div>`;
   }).join('');
   if(c.busy)h+=`<div class="msg ai typingrow"><div class="bubble typing" role="status" aria-label="Yapay zekâ yazıyor"><span></span><span></span><span></span></div><div class="msgmeta">${c.model==='auto'?'En hızlı model seçiliyor…':esc(chatModelName(c.model))+' yanıtlıyor…'}</div></div>`;
   if(c.err)h+=`<div class="msg ai"><div class="bubble err">${esc(c.err)}</div></div>`;
@@ -1955,7 +1965,7 @@ function viewChat(){
     <div class="cform-box">
       ${canImgs?`<label class="cattach-btn${c.busy||fullImgs?' off':''}" title="Fotoğraf ekle" aria-label="Fotoğraf ekle">📷<input type="file" accept="${esc(imgAccept())}" multiple data-i="chatimg" ${c.busy||fullImgs?'disabled':''} style="display:none"></label>`:''}
       ${canImgs?`<button type="button" class="cattach-btn${c.busy||fullImgs||c.rec?' off':''}" data-a="chatrec" title="Form çek" aria-label="Egzersiz formunu kaydet">${c.rec?'⏺':'🎥'}</button>`:''}
-      <textarea data-i="chat" name="text" rows="1" maxlength="4000" placeholder="Bir şey sor…" aria-label="Mesaj">${esc(c.draft)}</textarea>
+      <textarea data-i="chat" name="text" rows="1" maxlength="4000" placeholder="Aklındaki soruyu yaz…" aria-label="Mesaj">${esc(c.draft)}</textarea>
       <button class="csend" type="submit" ${c.busy?'disabled':''} aria-label="Gönder">${c.busy?'<span class="csend-busy"></span>':'↑'}</button>
     </div>
     <div class="cform-foot">
@@ -2807,7 +2817,9 @@ function render(){
   // sohbet yöneticiden kapatıldıysa sekme hiç görünmez (yönetici dahil), açıkken o anda sohbet açıksa Bugün'e dön
   const chatOn=!(AUTH.config&&AUTH.config.chat===false);
   if(!chatOn&&V.tab==='chat'){V.tab='today';V.chat.open=false}
-  const tabs=[['today','🍽','Bugün'],['supp','💊','Takviye'],...(chatOn?[['chat','💬','Sohbet']]:[]),['hist','🗓','Geçmiş'],['stats','📈','Analiz'],['settings','⚙️','Ayarlar']];
+  const icons={today:'<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="3"/>',supp:'<path d="M8 4a4 4 0 0 1 6 0l6 6a4 4 0 0 1-6 6l-6-6a4 4 0 0 1 0-6Z"/><path d="m11 7 6 6"/>',chat:'<path d="M4 5h16v11H9l-5 4z"/>',hist:'<rect x="4" y="6" width="16" height="14" rx="2"/><path d="M8 3v6m8-6v6M4 10h16"/>',stats:'<path d="M4 20V4m0 16h16M7 16l4-5 3 2 5-7"/>',settings:'<circle cx="12" cy="12" r="3"/><path d="M12 3v2m0 14v2M3 12h2m14 0h2M5.6 5.6 7 7m10 10 1.4 1.4m0-12.8L17 7M7 17l-1.4 1.4"/><circle cx="12" cy="12" r="7"/>'};
+  const icon=k=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[k]}</svg>`;
+  const tabs=[['today',icon('today'),'Bugün'],['supp',icon('supp'),'Takviye'],...(chatOn?[['chat',icon('chat'),'Sohbet']]:[]),['hist',icon('hist'),'Geçmiş'],['stats',icon('stats'),'Analiz'],['settings',icon('settings'),'Ayarlar']];
   app.innerHTML=`<div class="svw"><span class="small mut">👤 ${esc(S.profile.name||AUTH.cur.username)}</span><div class="row" style="gap:8px;margin:0"><div class="sv" id="sv">${statusHtml()}</div>${sysDot()}</div></div>`+(V.sys.open?sysPanel():'')+(views[V.tab]||viewToday)()+`<nav class="tabs" aria-label="Sekmeler"><div><i class="tpill" aria-hidden="true"></i>${tabs.map(([k,i,t])=>`<button data-a="tab" data-t="${k}" class="${V.tab===k?'on':''}" ${V.tab===k?'aria-current="page"':''}><span>${i}</span>${t}</button>`).join('')}</div></nav>`;
   document.body.classList.toggle('chatmode',V.tab==='chat');
   if(V.tab==='chat'&&V.chat.msgs.length&&!V.chat.loadingMsgs)chatScroll();
@@ -3026,9 +3038,12 @@ const A={
   wcustom(){const el=document.getElementById('wc'),v=num(el&&el.value);if(v<=0||v>5000){toast('Su miktarını 1-5000 ml arasında gir.');return}const d=getDay(V.date);(d.water=d.water||[]).push(r0(v));save(V.date);render()},
   /* antrenman */
   workoutopen(){
+    if(planKind(V.date)==='train'&&!liftOf(V.date)&&V.date===TODAY)getDay(V.date).lift={ex:planExercises(V.date)};
     V.workoutMode=true;V.workoutIndex=0;window.scrollTo(0,0);render();
   },
   workoutclose(){V.workoutMode=false;render()},
+  workoutresume(){const L=liftOf(V.date);if(!L)return;delete L.rest;delete L.skip;L.ex=Array.isArray(L.ex)?L.ex:planExercises(V.date);save(V.date);render()},
+  quickfood(){const el=document.querySelector('[data-i="food"]');if(el){el.scrollIntoView({block:'center'});el.focus({preventScroll:true})}},
   workoutprogramopen(){V.workoutProgramOpen=!V.workoutProgramOpen;render()},
   workoutprogram(ds){
     const raw=String(ds.w),w=Number(raw),d=V.date,p=(S.plan&&S.plan.days||{})[w];
