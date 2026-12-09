@@ -73,7 +73,7 @@ const scaleN=(n,k)=>{const o={};Object.keys(n).forEach(key=>{const v=n[key]*k;if
 /* ---------- durum ---------- */
 const defaultS=()=>({profile:{sex:'m',age:'',height:'',weight:'',act:'1.55',goal:'cut'},goals:{kcal:0,protein:0,carbs:0,fat:0,tdee:0,bmr:0,water:0},supps:[],lib:[],prefs:{precise:true},programs:[],active:null,plan:{days:{}},months:{}});
 let S=defaultS();
-const chatDefault=()=>({sessions:[],sid:null,title:'',msgs:[],models:[],model:'auto',imgs:[],busy:false,err:'',draft:'',open:false,loading:false,loadingMsgs:false,booted:false,rec:false});
+const chatDefault=()=>({sessions:[],sid:null,title:'',msgs:[],imgs:[],busy:false,err:'',draft:'',open:false,loading:false,loadingMsgs:false,booted:false,rec:false});
 const hr=new Date().getHours();
 let V={sys:{open:false,busy:false,data:null,err:''},tab:'today',date:TODAY,food:'',mealType:hr<11?'Kahvaltı':hr<16?'Öğle':hr<21?'Akşam':'Atıştırmalık',preview:null,pnotes:[],busy:false,busyMsg:'',err:'',edit:null,undo:null,
   fimgs:[],simgs:[],cap:null,og:{0:true},
@@ -540,22 +540,13 @@ const errMsg=e=>(e&&e.code&&ERRS[e.code])||(e&&e.message)||'Bir hata oldu, tekra
 const AI_ERR_CODES=['ai_disabled','quota','upstream_error','empty_completion','refused','invalid_json'];
 const foodErr=e=>errMsg(e)+(e&&AI_ERR_CODES.includes(e.code)?' Yiyeceği elle girebilirsin.':'');
 
-/* ---------- sohbet: oturumlar sunucuda (SQLite), model seçimi kullanıcıda ---------- */
+/* ---------- sohbet: oturumlar sunucuda (SQLite) ---------- */
 const CHAT_SUGG=[
   'Bugünkü hedefime göre ne yemeliyim?',
   'Haftada kaç gün antrenman yapmalıyım?',
   'Kilo vermek için kalori açığım ne olmalı?',
   'Sakatlığım var, hangi hareketleri değiştireyim?',
 ];
-const CHATPROV={gemini:'Gemini',groq:'Groq',openrouter:'OpenRouter',nvidia:'NVIDIA',cerebras:'Cerebras',mistral:'Mistral'};
-function chatModelName(key){
-  const k=String(key||'');
-  const m=V.chat.models.find(x=>x.key===k);
-  if(m)return m.label;
-  const p=k.split(':')[0];
-  return CHATPROV[p]||p||'Yapay zekâ';
-}
-function chatDur(ms){return ms>=1000?(ms/1000).toFixed(1).replace('.',',')+' sn':Math.round(ms)+' ms'}
 /* Modelin gördüğü kullanıcı özeti: profil, hedefler, bugünün verisi, kilo eğilimi, uyku, antrenman ve sakatlıklar. */
 function chatContext(){
   try{
@@ -613,11 +604,6 @@ async function chatBoot(){
     await chatImportLocal();
     const r=await api('/chat/sessions');
     c.sessions=Array.isArray(r.sessions)?r.sessions:[];
-    c.models=Array.isArray(r.models)?r.models:[];
-    let saved='';
-    try{saved=localStorage.getItem(LSKEY+':chatmodel')||''}catch(e){}
-    if(saved&&(saved==='auto'||c.models.some(m=>m.key===saved)))c.model=saved;
-    if(c.model!=='auto'&&!c.models.some(m=>m.key===c.model))c.model='auto';
     c.booted=true;c.err='';
   }catch(e){c.err=errMsg(e)}
   c.loading=false;
@@ -669,7 +655,7 @@ async function sendChat(text){
   if(imgs.length)tmp.images=imgs.map(x=>x.thumb);
   c.msgs.push(tmp);c.draft='';c.imgs=[];c.err='';c.busy=true;render();chatScroll(true);
   try{
-    const body={sessionId:c.sid||undefined,content:text,context:chatContext(),model:c.model};
+    const body={sessionId:c.sid||undefined,content:text,context:chatContext()};
     if(imgs.length){
       body.images=await Promise.all(imgs.map(x=>blobToB64(x.blob)));
       body.thumbs=imgs.map(x=>x.thumb);
@@ -1895,20 +1881,12 @@ function updPv(ix){
   const b=document.getElementById('pvt');if(b)b.innerHTML=pvTotal(tt);
 }
 
-/* ---------- Sohbet (ChatGPT benzeri oturumlar + model seçimi) ---------- */
+/* ---------- Sohbet ---------- */
 function viewChat(){
   const c=V.chat,off=!!(AUTH.config&&AUTH.config.ai===false);
   const active=c.sessions.find(s=>s.id===c.sid);
   const title=c.sid?((active&&active.title)||c.title||'Sohbet'):'Yeni sohbet';
   const groups=chatGroups();
-  const auto=c.models[0]||null;
-  const modelOpts=[`<option value="auto" ${c.model==='auto'?'selected':''}>Auto · en hızlı</option>`]
-    .concat(c.models.map(m=>`<option value="${esc(m.key)}" ${c.model===m.key?'selected':''}>${esc(m.label)}${m.ms?' · '+esc(chatDur(m.ms)):''}${m.slow?' (yavaş)':''}</option>`)).join('');
-  const selModel=c.models.find(m=>m.key===c.model);
-  const hint=(c.model==='auto'
-    ?(auto?`Auto · şu an en hızlı: <b>${esc(auto.label)}</b>`:'Auto · o an en hızlı yanıt veren model')
-    :`${esc(chatModelName(c.model))} · hata verirse en hızlı yedek devreye girer`)
-    +(c.imgs.length&&selModel&&selModel.image===false?' · bu model fotoğraf okuyamaz, fotoğraflı mesajda uygun model seçilir':'');
   const list=groups.length?groups.map(g=>`<div class="cgroup"><div class="cgroup-t">${esc(g.label)}</div>${g.items.map(s=>`<div class="csess ${s.id===c.sid?'on':''}" data-a="chatopen" data-id="${esc(s.id)}" role="button" tabindex="0">
       <span class="csess-ico" aria-hidden="true">◌</span>
       <span class="csess-main"><span class="csess-t">${esc(s.title||'Sohbet')}</span>${s.preview?`<span class="csess-p">${esc(s.preview)}</span>`:''}</span>
@@ -1950,10 +1928,9 @@ function viewChat(){
   h+=c.msgs.map(m=>{
     const user=m.role==='user';
     const pics=(Array.isArray(m.images)&&m.images.length)?`<div class="msgimgs">${m.images.slice(0,4).map((src,i)=>`<img src="${esc(src)}" alt="Fotoğraf ${i+1}" loading="lazy">`).join('')}</div>`:'';
-    const meta=user?'':`<div class="msgmeta"><span class="mdot" aria-hidden="true"></span>${esc(chatModelName(m.model))}${m.ms?` · ${esc(chatDur(m.ms))}`:''}</div>`;
-    return `<div class="msg ${user?'user':'ai'}">${!user?'<div class="msg-author"><span aria-hidden="true">✳</span> Spor Hocam</div>':''}${pics}${m.content?`<div class="bubble">${esc(m.content)}</div>`:''}${meta}</div>`;
+    return `<div class="msg ${user?'user':'ai'}">${!user?'<div class="msg-author"><span aria-hidden="true">✳</span> Spor Hocam</div>':''}${pics}${m.content?`<div class="bubble">${esc(m.content)}</div>`:''}</div>`;
   }).join('');
-  if(c.busy)h+=`<div class="msg ai typingrow"><div class="bubble typing" role="status" aria-label="Yapay zekâ yazıyor"><span></span><span></span><span></span></div><div class="msgmeta">${c.model==='auto'?'En hızlı model seçiliyor…':esc(chatModelName(c.model))+' yanıtlıyor…'}</div></div>`;
+  if(c.busy)h+=`<div class="msg ai typingrow"><div class="bubble typing" role="status" aria-label="Yapay zekâ yazıyor"><span></span><span></span><span></span></div></div>`;
   if(c.err)h+=`<div class="msg ai"><div class="bubble err">${esc(c.err)}</div></div>`;
   h+=`</div>`;
 
@@ -1968,14 +1945,7 @@ function viewChat(){
       <textarea data-i="chat" name="text" rows="1" maxlength="4000" placeholder="Aklındaki soruyu yaz…" aria-label="Mesaj">${esc(c.draft)}</textarea>
       <button class="csend" type="submit" ${c.busy?'disabled':''} aria-label="Gönder">${c.busy?'<span class="csend-busy"></span>':'↑'}</button>
     </div>
-    <div class="cform-foot">
-      <label class="cmodel" title="Yanıt verecek model">
-        <span class="cmodel-ico" aria-hidden="true">⚡</span>
-        <select data-i="chatmodel" aria-label="Model seç">${modelOpts}</select>
-        <span class="cmodel-caret" aria-hidden="true">⌄</span>
-      </label>
-      <span class="cform-hint mut small">${c.imgs.length?`<b>${c.imgs.length} fotoğraf</b> eklendi · `:''}${hint}</span>
-    </div>
+    ${c.imgs.length?`<div class="cattach-count mut small"><b>${c.imgs.length} fotoğraf</b> eklendi</div>`:''}
   </form>`;
   }
 
@@ -3503,11 +3473,6 @@ document.addEventListener('change',e=>{
   else if(k==='pphoto'&&t.files&&t.files[0]){const f=t.files[0],pose=t.dataset.pose;t.value='';A.photoadd(f,pose)}
   else if(k==='bcfile'){const f=(t.files||[])[0];t.value='';if(f)A.bcfromfile(f)}
   else if(k==='saddf'&&t.value){const id=t.dataset.id;(V.sf[id]=V.sf[id]||[]).push(t.value);render()}
-  else if(k==='chatmodel'){
-    V.chat.model=t.value||'auto';
-    try{localStorage.setItem(LSKEY+':chatmodel',V.chat.model)}catch(e){}
-    render();
-  }
 });
 document.addEventListener('input',e=>{
   const t=e.target,k=t.dataset&&t.dataset.i;if(!k)return;const ds=t.dataset;
