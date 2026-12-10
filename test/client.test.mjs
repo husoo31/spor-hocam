@@ -69,7 +69,7 @@ ok(/e\.kcal=est\.kcal/.test(src) && /cKcal/.test(src), 'kardiyo kalorisi kayda v
 ok(!/data-a="cardiocoach"/.test(src) && !/Kardiyoyu yorumla/.test(src), 'kardiyo kartında ayrı yapay zekâ düğmesi yok (yorum Antrenmanımı yorumla ile birlikte)');
 ok(/kardiyo:cardioObj\(\)/.test(src) && /function cardioObj\(\)/.test(src), 'Antrenmanımı yorumla kardiyo verisini de gönderiyor');
 ok(/KARDİYO \(yalnızca kardiyo verisi varsa/.test(src) && /DAHİL DEĞİLDİR/.test(src), 'yorum isteminde kardiyo başlığı ve kalori ayrımı var');
-ok(/const foodErr=e=>/.test(src) && /V\.err=V\.err\|\|foodErr\(e\)/.test(src), 'yiyeceği elle girme ipucu yalnızca yemek akışında (foodErr) ekleniyor');
+ok(/const foodErr=e=>/.test(src) && /const message=foodErr\(e\)/.test(src) && /data-f="manualfood"/.test(src), 'yiyeceği elle girme ipucu ve formu yemek akışında');
 ok(!/V\.coach=.*Yiyeceği elle/.test(src) && !/V\.liftCoach=.*Yiyeceği elle/.test(src), 'koç ve antrenman yorumunda yiyecek ipucu yok');
 
 // 8) Sohbet sekmesi yönetici kapattığında arayüzden tamamen kalkmalı

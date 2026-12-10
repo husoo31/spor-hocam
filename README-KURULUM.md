@@ -62,21 +62,20 @@ AI_CHAIN=gemini:gemini-3.1-flash-lite,gemini:gemini-3.5-flash-lite,gemini:gemini
 - **Maliyeti düşüren şeyler:** ortak önbellek (aynı soru ikinci kez API'ye gitmez), kişi başı günlük limit (`AI_DAILY_LIMIT_PER_USER`, varsayılan 80), herkes için toplam limit (300). Kota dolunca yiyecek elle girilebilir; uygulama yapay zekâsız da çalışır.
 - Hassas mod (2. denetim adımı) çağrı sayısını iki katına çıkarır; Ayarlar → Tercihler'den kapatılabilir.
 
-## 5) Referans besin veritabanları (USDA + Open Food Facts)
-Yemek hesaplaması üç katmanlı çalışır; yapay zekâ değerleri uydurmak yerine önce gerçek veriyle doğrulanır:
-1. **Yapay zekâ** cümleyi kalemlere ayırır, gramajı tahmin eder ve her kalem için bir İngilizce arama terimi (örn. `chicken breast cooked roasted`) ile kaba bir değer önerir.
-2. **Sunucu referans veritabanında arar:**
-   - Genel besinler (tavuk, pirinç, yumurta…) → **USDA FoodData Central** (Foundation + SR Legacy; 100 g başına laboratuvar değerleri, vitamin/mineral dahil).
-   - Markalı ürün ya da barkod → **Open Food Facts** (paket etiketi verisi).
-   - Bulunan aday, yapay zekâ tahminiyle **karşılaştırılır**. Kalori farkı ≤ %25 ve makro farkı makulse kabul edilir ("📚 USDA: …" satırı görünür). Uyuşmazsa **kabul edilmez**, yalnızca öneri olarak sunulur; hangisinin doğru olduğunu sen seçersin. Böylece yanlış eşleşme (örn. "pirinç" → "pirinç unu") sessizce değerleri bozmaz.
-3. **Denetim adımı yalnızca referansla doğrulanamayan kalemlere** uygulanır (Türk yemekleri, bulunamayanlar). Hepsi doğrulandıysa ikinci yapay zekâ çağrısı hiç yapılmaz; hem maliyet hem hata düşer.
+## 5) Besin kaynakları ve hesaplama
+
+1. Yazıyla girilen ve yerel tabloda açıkça eşleşen kalemler yapay zekâ çağrısı olmadan hesaplanır. Yerel kaynaklar USDA FoodData Central SR Legacy, basmati çeşitleri için CoFID 2021 ve markalı Tilda kaydı için üretici etiketidir. Ürün araması çiğ, pişmiş ve yağ oranı farklı kayıtları listeler.
+2. Dış aramadaki USDA ve Open Food Facts adayları adla sıralanır. Barkod bire bir bir ürünü seçer. Adla bulunan aday için önizlemede ürünü ve hazırlanma şeklini kontrol edip kaynağı seç. Etiket değerlerini **Elle ekle** ile girebilirsin. Eşleşmeyen kalemlerin yapay zekâ sonucu tahmin olarak işaretlenir.
+3. Kaynak kimliği ve 100 g değerleri SQLite içindeki `food_profiles` tablosunda saklanır. Öğün, kaynağın anlık kopyasını ve porsiyonunu içerir. Gramaj değiştiğinde sunucu ve tarayıcı aynı hesapla bütün değerleri günceller. Enerji denetimi kaynak kalorisini değiştirmez.
+
+Eski öğünler ilk açılışta dönüştürülmez. Tek tek düzeltmek için **Öğünler → Düzenle → Standart referansı kontrol et** yolunu kullan. Kaynak ve yeni değer onaylandıktan sonra seçili kayıt güncellenir. İlk şema değişikliğinde mevcut veritabanı yedeği alınamazsa uygulama yükseltmeyi durdurur. Salt okunur bir inceleme için veritabanı kopyası üzerinde `node tools/audit-foods.mjs /yol/spor.db /yol/catalog.db` çalıştırılabilir. Dosya yolu vermezsen araç yalnızca paketle gelen kaynakları inceler.
 
 **Barkod ve kamera:**
 - **Barkod tarama her cihazda çalışır.** Tarayıcının yerleşik okuyucusu (Chrome/Android) varsa o, yoksa uygulamayla gelen ZXing okuyucusu (bilgisayar, iPhone Safari dahil) kullanılır. Kontrol hanesi geçmeyen (yanlış okunmuş) barkod reddedilir ve aynı kod üst üste iki okumada görülmeden kabul edilmez. Canlı tarama zorlaşırsa "Fotoğraftan oku" ile barkodun fotoğrafı seçilebilir; numara elle de yazılabilir.
 - **Kamerayla fotoğraf:** Bugün sekmesinde "🍽 Yemek fotoğrafı" ve "🏷 Etiket fotoğrafı" düğmeleri uygulama içi kamerayı açar (deklanşör + galeriden seçme).
-- **Yemek fotoğrafı** yapay zekâya porsiyonu tabak/çatal/bardak gibi referans nesnelerle ölçtürür; gram tahmini bir aralıkla ("140–230 g") ve "fotoğraftan tahmin" uyarısıyla gösterilir, güven en fazla "orta" olur. Miktarı tartıyla düzelttiğinde değerler güncellenir. Görüntülü yemek işleri "complex" model zincirini (`AI_CHAIN_COMPLEX`) kullanır; USDA/Open Food Facts doğrulaması yemek fotoğrafında da çalışır. **Etiket fotoğrafında** değerler etikettten okunur, referans araması yapılmaz.
+- **Yemek fotoğrafı** yapay zekâya porsiyonu tabak/çatal/bardak gibi referans nesnelerle ölçtürür; gram tahmini bir aralıkla ("140–230 g") ve "fotoğraftan tahmin" uyarısıyla gösterilir, güven en fazla "orta" olur. Miktarı tartıyla düzelttiğinde değerler güncellenir. Görüntülü yemek işleri "complex" model zincirini (`AI_CHAIN_COMPLEX`) kullanır; Yemek fotoğrafında bulunan adaylar önizlemede seçilebilir. **Etiket fotoğrafında** değerler etiketten okunur, referans araması yapılmaz.
 
-Sınırlar: USDA'da Türk yemekleri yoktur, onlar yapay zekâ tahmini + senin "Ürünlerim" kayıtlarınla gelir. Open Food Facts topluluk verisidir; eksik ya da hatalı kayıt olabilir, bu yüzden önizlemede "etiketle karşılaştır" uyarısı çıkar. Referanstan gelen kalemlerde kaynakta olmayan vitamin/mineral sayısı gösterilir; o değerler toplamlara dahil edilmez (tahmin yürütülmez). Aramalar sunucuda 30 gün önbelleğe alınır; Open Food Facts'in dakikadaki istek sınırına uyulur.
+Sınırlar: USDA'da Türk yemekleri yoktur, onlar yapay zekâ tahmini + senin "Ürünlerim" kayıtlarınla gelir. Open Food Facts topluluk verisidir; eksik ya da hatalı kayıt olabilir, bu yüzden önizlemede "etiketle karşılaştır" uyarısı çıkar. Referanstan gelen kalemlerde kaynakta bulunmayan besin değerleri belirtilir; o değerler toplamlara dahil edilmez (tahmin yürütülmez). Aramalar sunucuda 30 gün önbelleğe alınır; Open Food Facts'in dakikadaki istek sınırına uyulur.
 
 ### Antrenman günlüğü ve güç takibi
 - **Bugün ekranı:** Kart her gün "Bugün antrenman yaptın mı?" diye sorar (🏋 Yaptım / 😴 Dinlenme günü); cevaplanana kadar kart görünür kalır. *Yaptım* deyince hareket seçilir (daha önce girdiklerin + ~40 yaygın hareket önerilir, yenisini de yazabilirsin), her hareket için set satırları girilir: **kg × tekrar**. Önceki antrenmandaki değerler "Geçen sefer" olarak gösterilir, *↺ Kopyala* ile tek dokunuşta doldurulur (kendiliğinden doldurulmaz, yanlış veri girmesin diye). Ağırlıksız hareketlerde kg boş bırakılır.
@@ -174,7 +173,7 @@ Deep|..."}`. `kcal` ve `sleep` ikisi de isteğe bağlıdır ama en az biri gerek
 | "Yapay zekâ servisi şu an yanıt vermiyor" | Kota dolmuş ya da model adı yanlış; `--list` ile adı doğrula, zincire yedek model ekle |
 | Bir arkadaş şifresini ve kurtarma kodunu kaybetti | Panelden *Yönet → Geçici şifre üret*; ilk girişte yeni şifre belirler |
 | Giriş yapınca hemen atıyor | HTTPS/alan adı sorunu; siteyi `https://` ile açtığından emin ol |
-| Hesaplamada "📚 USDA" satırı hiç çıkmıyor | `USDA_API_KEY` boş; Coolify günlüğünde `Referans veri: USDA açık` yazmalı |
+| Hesaplamada "📚 USDA" satırı hiç çıkmıyor | Önce ürünün ve hazırlama şeklinin yerel kaynakta bulunduğunu kontrol et. Dış USDA araması için `USDA_API_KEY` gerekir. |
 | Barkod "bulunamadı" diyor | Ürün Open Food Facts'te yok; besin etiketinin fotoğrafını ekleyerek hesaplat |
 | Güncelleme sonrası veriler gitmiş | `/data` için kalıcı depolama (volume) eklenmemiş; önce `/data/backups/` içine bak |
 | Günlükte "DURDURULDU: ... kalıcı bir volume değil" | Coolify → Persistent Storage'a `/data` volume'u ekle, yeniden deploy et |

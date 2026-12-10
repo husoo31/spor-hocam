@@ -1,12 +1,12 @@
 // Referans besin veritabanları: USDA FoodData Central (genel besinler) ve Open Food Facts (paketli ürünler).
-// Bu modül yalnızca veri çeker, eşler ve yapay zekâ tahminiyle karşılaştırır; karar sunucuda ve istemcide verilir.
+// Bu modül veri çeker, birimleri dönüştürür ve metne göre referans adayı sıralar.
 
 const MONTH = 30 * 864e5;
 
 /* ------------------------------------------------------------------ birimler */
 const TO_G = { G: 1, MG: 1e-3, UG: 1e-6, MCG: 1e-6, 'µG': 1e-6 };
 const KEY_UNIT = {
-  kcal: 'kcal', protein: 'g', carbs: 'g', fat: 'g', sat: 'g', mono: 'g', poly: 'g', omega3: 'g', sugar: 'g', fiber: 'g',
+  kcal: 'kcal', protein: 'g', carbs: 'g', fat: 'g', sat: 'g', mono: 'g', poly: 'g', omega3: 'g', sugar: 'g', fiber: 'g', alcohol: 'g',
   chol: 'mg', sodium: 'mg', potassium: 'mg', calcium: 'mg', phosphorus: 'mg', iron: 'mg', magnesium: 'mg', zinc: 'mg', copper: 'mg',
   manganese: 'mg', selenium: 'mcg', iodine: 'mcg', chromium: 'mcg', molybdenum: 'mcg',
   vitA: 'mcg', vitC: 'mg', vitD: 'mcg', vitE: 'mg', vitK: 'mcg', b1: 'mg', b2: 'mg', b3: 'mg', b5: 'mg', b6: 'mg', b7: 'mcg', b12: 'mcg', folate: 'mcg', choline: 'mg',
@@ -19,13 +19,14 @@ function convert(value, fromUnit, key) {
   if (f === undefined) return null;
   return value * f / GRAMS_PER[to];
 }
-const round = n => Math.round(n * 1000) / 1000;
 
 /* ------------------------------------------------------------------ USDA eşleme */
 // Besin adı kalıbı (USDA'nın standart adları) → bizim anahtarımız. Kimliklere değil adlara güveniriz;
 // kimlik yalnızca enerjide (1008 > 2047 > 2048) öncelik için kullanılır.
+/** @type {[string, RegExp][]} */
 const USDA_NAMES = [
   ['protein', /^protein$/i], ['fat', /^total lipid \(fat\)/i], ['carbs', /^carbohydrate, by difference/i],
+  ['alcohol', /^alcohol, ethyl/i],
   ['fiber', /^fiber, total dietary/i], ['sugar', /^(sugars, total|total sugars)/i],
   ['sat', /^fatty acids, total saturated/i], ['mono', /^fatty acids, total monounsaturated/i], ['poly', /^fatty acids, total polyunsaturated/i],
   ['chol', /^cholesterol/i],
@@ -45,7 +46,9 @@ export function mapUsdaNutrients(list) {
     const name = String(n.nutrientName || (n.nutrient && n.nutrient.name) || '');
     const unit = n.unitName || (n.nutrient && n.nutrient.unitName) || '';
     const id = n.nutrientId || (n.nutrient && n.nutrient.id);
-    const val = Number(n.value !== undefined ? n.value : n.amount);
+    const amount = n.value ?? n.amount;
+    if (amount === null || amount === undefined || amount === '') continue;
+    const val = Number(amount);
     if (!isFinite(val) || val < 0) continue;
     if (/^energy/i.test(name) && /^kcal$/i.test(unit)) {
       const rank = id === 1008 ? 0 : id === 2047 ? 1 : id === 2048 ? 2 : 3;
@@ -65,11 +68,10 @@ export function mapUsdaNutrients(list) {
   }
   const om = omegaTotal !== null ? omegaTotal : omega;
   if (om > 0) per100.omega3 = om;
-  Object.keys(per100).forEach(k => { per100[k] = round(per100[k]); });
   // Enerji yoksa makrolardan Atwater ile türet (işaretlenir)
   let kcalDerived = false;
   if (per100.kcal === undefined && per100.protein !== undefined && per100.fat !== undefined && per100.carbs !== undefined) {
-    per100.kcal = Math.round(4 * per100.protein + 4 * per100.carbs + 9 * per100.fat); kcalDerived = true;
+    per100.kcal = 4 * per100.protein + 4 * per100.carbs + 9 * per100.fat + 7 * (per100.alcohol || 0); kcalDerived = true;
   }
   return { per100, kcalDerived };
 }
@@ -94,40 +96,25 @@ export function mapOffNutriments(nu) {
     per100[key] = convert(g, 'G', key);   // Open Food Facts bütün *_100g değerlerini gram olarak verir
   }
   if (per100.sodium === undefined) { const salt = num('salt_100g'); if (salt !== null) per100.sodium = convert(salt / 2.5, 'G', 'sodium'); }
-  Object.keys(per100).forEach(k => { per100[k] = round(per100[k]); });
   return per100;
 }
 export function plausibleMacros(p) {
   const m = ['protein', 'carbs', 'fat'];
   if (m.some(k => p[k] !== undefined && p[k] > 100)) return false;
   if ((p.protein || 0) + (p.carbs || 0) + (p.fat || 0) > 105) return false;
-  if (p.kcal !== undefined && p.kcal > 900) return false;
+  if (p.kcal !== undefined && p.kcal > 905) return false;
   return true;
 }
 const hasCore = p => ['kcal', 'protein', 'carbs', 'fat'].filter(k => p[k] !== undefined).length;
 
-/* ------------------------------------------------------------------ yapay zekâ tahminiyle karşılaştırma */
-const rel = (a, b) => Math.abs(a - b) / Math.max(Math.abs(b), 5);
-export function compare(refP, ai) {
-  if (!ai) return null;
-  const parts = [['kcal', 2], ['protein', 1], ['carbs', 1], ['fat', 1]].filter(([k]) => refP[k] !== undefined && ai[k] !== undefined && ai[k] !== null);
-  if (!parts.length) return null;
-  const w = parts.reduce((a, [, x]) => a + x, 0);
-  const dist = parts.reduce((a, [k, x]) => a + x * rel(Number(refP[k]), Number(ai[k])), 0) / w;
-  const kcalErr = refP.kcal !== undefined && ai.kcal !== undefined ? rel(Number(refP.kcal), Number(ai.kcal)) : null;
-  return { dist, kcalErr };
-}
-export const ACCEPT = { kcal: 0.25, dist: 0.40 };
-export function pickBest(cands, ai, descTokens) {
-  const scored = cands.map(c => {
-    const cmp = compare(c.per100, ai);
-    const toks = descTokens && descTokens.length ? descTokens.filter(t => c.name.toLowerCase().includes(t)).length / descTokens.length : 0;
-    return { c, cmp, toks, key: cmp ? cmp.dist - 0.08 * toks : 9 - toks };
-  }).sort((a, b) => a.key - b.key);
-  if (!scored.length) return null;
-  const b = scored[0];
-  const accepted = !!(b.cmp && (b.cmp.kcalErr === null || b.cmp.kcalErr <= ACCEPT.kcal) && b.cmp.dist <= ACCEPT.dist);
-  return { ...b.c, accepted, dist: b.cmp ? Math.round(b.cmp.dist * 100) / 100 : null, kcalErr: b.cmp && b.cmp.kcalErr !== null ? Math.round(b.cmp.kcalErr * 100) / 100 : null };
+export function pickBest(candidates, terms = []) {
+  const scores = candidates.map(candidate => {
+    const words = new Set(candidate.name.toLowerCase().split(/[^\p{L}\d]+/u));
+    const hits = terms.filter(term => words.has(term)).length;
+    return {candidate, hits};
+  });
+  scores.sort((a, b) => b.hits - a.hits || a.candidate.id.localeCompare(b.candidate.id, 'en', {numeric:true}));
+  return scores[0]?.candidate || null;
 }
 
 /* ------------------------------------------------------------------ istemciler */
@@ -146,7 +133,7 @@ export function createRefDb({ env, cache }) {
   }
   async function getJson(url, headers, timeout = 8000) {
     const r = await fetch(url, { headers, signal: AbortSignal.timeout(timeout) });
-    if (!r.ok) { const e = new Error('HTTP ' + r.status); e.status = r.status; throw e; }
+    if (!r.ok) throw Object.assign(new Error('HTTP ' + r.status), {status:r.status});
     return r.json();
   }
   const cached = async (key, ttl, fn) => {

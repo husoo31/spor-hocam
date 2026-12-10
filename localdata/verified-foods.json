@@ -1,0 +1,42 @@
+[
+  {
+    "id": "cofid:11-857:2021",
+    "source": "CoFID",
+    "url": "https://www.gov.uk/government/publications/composition-of-foods-integrated-dataset-cofid",
+    "name": "Beyaz basmati pirinç, çiğ",
+    "aliases": ["çiğ basmati pirinç", "çiğ basmati pirinci", "basmati pirinç çiğ", "çiğ beyaz basmati pirinç", "kuru basmati pirinci"],
+    "per100": {"kcal": 351, "protein": 8.1, "carbs": 83.7, "fat": 0.5, "fiber": 1.1, "sugar": 0.1, "sat": 0.14, "sodium": 1}
+  },
+  {
+    "id": "cofid:11-858:2021",
+    "source": "CoFID",
+    "url": "https://www.gov.uk/government/publications/composition-of-foods-integrated-dataset-cofid",
+    "name": "Beyaz basmati pirinç, tuzsuz suda haşlanmış",
+    "aliases": ["pişmiş basmati pirinç", "pişmiş basmati pirinci", "basmati pirinç pişmiş", "haşlanmış basmati pirinç", "haşlanmış basmati pirinci", "tuzsuz haşlanmış basmati pirinci"],
+    "per100": {"kcal": 117, "protein": 2.8, "carbs": 26.5, "fat": 0.7, "fiber": 0.6, "sat": 0.16, "sodium": 4}
+  },
+  {
+    "id": "cofid:11-866:2021",
+    "source": "CoFID",
+    "url": "https://www.gov.uk/government/publications/composition-of-foods-integrated-dataset-cofid",
+    "name": "Esmer basmati pirinç, çiğ",
+    "aliases": ["çiğ esmer basmati pirinç", "çiğ esmer basmati pirinci", "çiğ kepekli basmati pirinç"],
+    "per100": {"kcal": 355, "protein": 8.9, "carbs": 77.6, "fat": 3.1, "fiber": 3.3, "sugar": 0.8, "sat": 0.58, "sodium": 1}
+  },
+  {
+    "id": "cofid:11-867:2021",
+    "source": "CoFID",
+    "url": "https://www.gov.uk/government/publications/composition-of-foods-integrated-dataset-cofid",
+    "name": "Esmer basmati pirinç, tuzsuz suda haşlanmış",
+    "aliases": ["pişmiş esmer basmati pirinç", "pişmiş esmer basmati pirinci", "haşlanmış esmer basmati pirinç", "pişmiş kepekli basmati pirinç"],
+    "per100": {"kcal": 131, "protein": 3.3, "carbs": 28.7, "fat": 1.1, "fiber": 1.2, "sugar": 0.3, "sat": 0.21}
+  },
+  {
+    "id": "manufacturer:tilda-pure-basmati-uk:2026-12",
+    "source": "Tilda (üretici etiketi)",
+    "url": "https://www.tilda.com/products/pure-basmati-rice/",
+    "name": "Tilda Pure Basmati, çiğ",
+    "aliases": ["tilda çiğ basmati pirinç", "tilda çiğ basmati pirinci", "çiğ tilda basmati pirinç", "tilda pure basmati pirinç", "tilda pure basmati rice"],
+    "per100": {"kcal": 351, "protein": 7.8, "carbs": 77.7, "fat": 0.8, "fiber": 1, "sugar": 0.5, "sat": 0.2, "sodium": 4}
+  }
+]

@@ -2,6 +2,8 @@
 // eşleştirir. Hiçbir ağ çağrısı yapmaz; yapay zekâ ve USDA/OFF çökse bile "yaklaşık" bir sonuç verir.
 // Eşleşmeyen yiyecek (menemen, lahmacun, mantı…) için değer UYDURULMAZ; "bulunamadı" olarak döner.
 import fs from 'node:fs';
+import path from 'node:path';
+import { plausibleProfile, quantity } from './public/nutrition.js';
 
 /* ------------------------------------------------------------------ yazı düzeltme */
 export const norm = s => String(s == null ? '' : s).toLocaleLowerCase('tr').replace(/ı/g, 'i').normalize('NFD').replace(/[̀-ͯ]/g, '')
@@ -9,6 +11,7 @@ export const norm = s => String(s == null ? '' : s).toLocaleLowerCase('tr').repl
 
 const NUMW = { bir: 1, iki: 2, uc: 3, dort: 4, bes: 5, alti: 6, yedi: 7, sekiz: 8, dokuz: 9, on: 10, yarim: 0.5, ceyrek: 0.25 };
 // birim anahtarı -> { k: tür, f: çarpan }  (k: 'g' gram, 'ml' ≈ gram, 'adet', 'dilim', 'bardak', 'ykasik', 'tkasik', 'ckasik', 'kase', 'tabak', 'porsiyon', 'avuc', 'paket', 'kutu', 'sise')
+/** @type {[string[], {k: string, f?: number}][]} */
 const UNITS = [
   [['g', 'gr', 'gram'], { k: 'g', f: 1 }], [['kg', 'kilo', 'kilogram'], { k: 'g', f: 1000 }],
   [['ml', 'mililitre'], { k: 'g', f: 1 }], [['l', 'lt', 'litre'], { k: 'g', f: 1000 }],
@@ -21,6 +24,8 @@ const UNITS = [
 const UNIT_MAP = new Map(); for (const [keys, v] of UNITS) for (const k of keys) UNIT_MAP.set(k, v);
 // bardak ölçüleri (ml): su bardağı 200, çay bardağı 100, fincan 100, kupa 250
 const CUP_ML = { 'su bardagi': 200, bardak: 200, bardagi: 200, 'cay bardagi': 100, fincan: 100, kupa: 250 };
+const VOLUME_UNITS = new Set(['ml', 'mililitre', 'l', 'lt', 'litre']);
+const USDA_CUP_ML = 236.6;
 const SIZE = { kucuk: 0.75, orta: 1, buyuk: 1.3 };
 
 /* ------------------------------------------------------------------ Türkçe yiyecek → USDA eşleme tablosu
@@ -159,7 +164,7 @@ function parseNumber(tok) {
 }
 // "2 yumurta, 1 dilim ekmek ve süt" -> ["2 yumurta", "1 dilim ekmek", "süt"] (özgün yazımla)
 export function parseSegments(text) {
-  return String(text || '').replace(/\s+(ve|ile|ILE|VE|Ve|İle|Ile)\s+/g, ',').replace(/[+;&\n]/g, ',').split(',').map(s => s.trim()).filter(Boolean);
+  return String(text || '').split(/\s+(?:ve|ile)\s+|[+;&\n]|(?<!\d),|,(?!\d)/iu).map(s => s.trim()).filter(Boolean);
 }
 // "2 su bardağı süt", "150 g tavuk göğsü", "yumurta 2 adet", "yarım muz", "iki buçuk dilim ekmek"
 export function parseItem(seg) {
@@ -167,7 +172,7 @@ export function parseItem(seg) {
   let qty = null, unit = null, size = 1;
   // "150g", "250ml" gibi yapışık yazım
   tk = tk.flatMap(t => { const m = t.n.match(/^(\d+(?:[.,]\d+)?)(g|gr|kg|ml|l|lt)$/); return m ? [{ o: m[1], n: m[1] }, { o: m[2], n: m[2] }] : [t]; });
-  const ni = tk.findIndex(t => parseNumber(t.n) !== null);
+  const ni = tk.findIndex((t, i) => parseNumber(t.n) !== null && tk[i - 1]?.n !== 'yuzde');
   if (ni >= 0) {
     qty = parseNumber(tk[ni].n); tk.splice(ni, 1);
     if (tk[ni] && tk[ni].n === 'bucuk') { qty += 0.5; tk.splice(ni, 1); }
@@ -209,14 +214,46 @@ function aliasMatch(name) {
   return { alias: best.a };
 }
 
-export function createLocalFoods({ file }) {
-  let db = null, byDesc = null;
+const BEEF_VARIANTS = [
+  [3, 173111, 174756],
+  [5, 171790, 174028],
+  [7, 173110, 174755],
+  [10, 174030, 171794, 'az yağlı'],
+  [15, 171796, 174034, 'orta yağlı'],
+  [20, 174036, 171799, 'yağlı'],
+  [25, 174037, 174040],
+  [30, 168652, 169473],
+];
+const USDA_URL = 'https://fdc.nal.usda.gov/food-details/';
+const exactAliases = new Map(ALIASES.flatMap(a => a.k.map(key => [norm(key), a])));
+const approximateNames = new Set(['suzme yogurt', 'kasar', 'kashar', 'lor', 'kofte', 'pide', 'lavas', 'kuru fasulye']);
+
+export function createLocalFoods({ file, verifiedFile = path.join(path.dirname(file), 'verified-foods.json') }) {
+  let db = null, byDesc, byId, profiles, exactProfiles;
   function load() {
     if (db) return db;
     const j = JSON.parse(fs.readFileSync(file, 'utf8'));
-    db = j; byDesc = new Map(j.foods.map(f => [f.d, f]));
+    db = j; byDesc = new Map(j.foods.map(f => [f.d, f])); byId = new Map(j.foods.map(f => [String(f.id), f]));
     for (const f of j.foods) f.lc = f.d.toLowerCase();
+    profiles = JSON.parse(fs.readFileSync(verifiedFile, 'utf8'));
+    for (const [percent, raw, cooked, category] of BEEF_VARIANTS) {
+      for (const [state, fdcId] of [['çiğ', raw], ['pişmiş', cooked]]) {
+        const aliases = [];
+        const descriptors = [`%${percent} yağlı`, `${percent}% yağlı`, `yüzde ${percent} yağlı`, ...(category ? [category] : [])];
+        for (const desc of descriptors) {
+          for (const meat of ['kıyma', 'dana kıyma']) {
+            aliases.push(`${state} ${desc} ${meat}`, `${desc} ${state} ${meat}`, `${desc} ${meat} ${state}`, `${meat} ${state} ${desc}`);
+          }
+        }
+        const prep = state === 'çiğ' ? state : 'tavada kavrulmuş';
+        profiles.push({...usdaProfile(byId.get(String(fdcId))), name: `Dana kıyma, %${percent} yağlı çiğ üründen, ${prep}`, aliases});
+      }
+    }
+    exactProfiles = new Map(profiles.flatMap(p => p.aliases.map(name => [norm(name), p])));
     return db;
+  }
+  function usdaProfile(food) {
+    return { id: `usda:${food.id}:sr2018`, source: 'USDA', name: food.d, per100: food.p, url: `${USDA_URL}${food.id}/nutrients` };
   }
   function findFood(q) {
     load();
@@ -229,15 +266,21 @@ export function createLocalFoods({ file }) {
     }
     return best;
   }
-  function portionGrams(food, alias, unit, qty, size) {
+  function portionGrams(food, alias, unit, qty, size, strict) {
     const per = (alias.u && unit && alias.u[unit.k]);
+    const measuredVolume = unit && VOLUME_UNITS.has(unit.key);
+    if (measuredVolume || unit?.k === 'bardak') {
+      const ml = measuredVolume ? qty * unit.f : qty * (CUP_ML[unit.key] || 200) * size;
+      const cup = food.m.find(m => /^1 cup\b/.test(m[0]))?.[1];
+      if (cup) {
+        const g = ml * cup / USDA_CUP_ML;
+        return {g, how:`${ml} ml ≈ ${Math.round(g)} g (USDA hacim ölçüsünden)`};
+      }
+      if (strict) return null;
+      return {g: ml, how:`${ml} ml için yaklaşık ${ml} g varsayıldı`};
+    }
     if (unit && unit.k === 'g') return { g: qty * unit.f, how: '' };
     if (per) return { g: qty * per * size, how: `1 ${unitLabel(unit)} ≈ ${per} g varsayıldı` };
-    if (unit && ['bardak'].includes(unit.k)) { // USDA "cup" ölçüsünden (236,6 ml) ml'ye çevir
-      const ml = CUP_ML[unit.key] || 200, cup = (food.m.find(m => /^1 cup/.test(m[0])) || [])[1];
-      if (cup) return { g: qty * cup * ml / 236.6, how: `1 ${unitLabel(unit)} (${ml} ml) ≈ ${Math.round(cup * ml / 236.6)} g (USDA "cup" ölçüsünden)` };
-      return { g: qty * ml, how: `1 ${unitLabel(unit)} ≈ ${ml} g varsayıldı` };
-    }
     const ytbl = { ykasik: 15, tkasik: 10, ckasik: 5, avuc: 30 };
     if (unit && ytbl[unit.k]) return { g: qty * ytbl[unit.k], how: `1 ${unitLabel(unit)} ≈ ${ytbl[unit.k]} g varsayıldı` };
     if (unit && ['kase', 'tabak', 'porsiyon', 'paket'].includes(unit.k)) return { g: qty * (alias.p || 150), how: `1 ${unitLabel(unit)} ≈ ${alias.p || 150} g varsayıldı` };
@@ -247,34 +290,68 @@ export function createLocalFoods({ file }) {
     if (hit && unit) return { g: qty * hit[1] * size, how: `1 ${unitLabel(unit)} ≈ ${hit[1]} g (USDA "${hit[0]}")` };
     return null;
   }
-  const unitLabel = u => ({ adet: 'adet', dilim: 'dilim', bardak: 'bardak', ykasik: 'yemek kaşığı', tkasik: 'tatlı kaşığı', ckasik: 'çay kaşığı', kase: 'kase', tabak: 'tabak', porsiyon: 'porsiyon', avuc: 'avuç', paket: 'paket', kutu: 'kutu', sise: 'şişe', g: 'g' }[u.k] || u.key);
+  const unitLabel = u => VOLUME_UNITS.has(u.key) ? u.key : ({ adet: 'adet', dilim: 'dilim', bardak: 'bardak', ykasik: 'yemek kaşığı', tkasik: 'tatlı kaşığı', ckasik: 'çay kaşığı', kase: 'kase', tabak: 'tabak', porsiyon: 'porsiyon', avuc: 'avuç', paket: 'paket', kutu: 'kutu', sise: 'şişe', g: 'g' }[u.k] || u.key);
 
-  function estimate(text) {
+  function match(name, strict) {
+    const key = norm(name).replace(/^[.,\s]+|[.,\s]+$/g, '');
+    const profile = exactProfiles.get(key);
+    if (profile) return {profile, alias: {p: 100}};
+    if (/\bbasmati\b/.test(key) || (/\bkiyma\b/.test(key) && /\b(cig|pismis|yagli|yagsiz|kavrulmus)\b|%/.test(key))) return {};
+    const alias = strict ? exactAliases.get(key) : aliasMatch(key)?.alias;
+    if (!alias || (strict && approximateNames.has(key))) return {};
+    const food = findFood(alias.q);
+    return food ? {alias, food, profile: usdaProfile(food)} : {};
+  }
+  function resolveName(name) {
     load();
-    const items = [], unmatched = [];
+    return match(name, true).profile || null;
+  }
+  function profileById(id) {
+    load();
+    const curated = profiles.find(p => p.id === id);
+    if (curated) return curated;
+    const match = /^usda:(\d+):sr2018$/.exec(id);
+    const food = match && byId.get(match[1]);
+    return food ? usdaProfile(food) : null;
+  }
+  function searchProfiles(query) {
+    load();
+    const tokens = norm(query).split(' ').filter(Boolean);
+    return tokens.length ? profiles.filter(p => [p.name, ...p.aliases].some(n => tokens.every(t => norm(n).split(' ').some(w => w.startsWith(t))))) : [];
+  }
+  function estimate(text, { strict = false } = {}) {
+    load();
+    const items = [], unmatched = [], remaining = [];
     for (const seg of parseSegments(text)) {
       const it = parseItem(seg);
       if (!it.name) continue;
-      const am = aliasMatch(it.name);
-      const alias = am && am.alias, food = alias && findFood(alias.q);
+      const {alias, food, profile} = match(it.name, strict);
       const shown = it.shown.charAt(0).toLocaleUpperCase('tr') + it.shown.slice(1);
-      if (!alias || !food) { unmatched.push(shown); continue; }
+      const rest = {text:seg, name:shown, hasQuantity:it.qty !== null,
+        g:it.unit?.k === 'g' && it.qty !== null && !VOLUME_UNITS.has(it.unit.key) ? quantity(it.qty * it.unit.f) : null};
+      if (!profile || (strict && !plausibleProfile(profile.per100))) { unmatched.push(shown); remaining.push(rest); continue; }
       let g = null, how = '';
       if (it.qty === null) { g = alias.p; how = `miktar yazılmadı, tipik porsiyon ${alias.p} g varsayıldı`; }
       else {
         const unit = it.unit || (it.qty !== null ? { k: 'adet', key: 'adet' } : null);
-        const r = portionGrams(food, alias, unit, it.qty, it.size);
+        const r = portionGrams(food || {m: []}, alias, unit, it.qty, it.size, strict);
         if (r) { g = r.g; how = r.how; }
+        else if (strict && (unit.k === 'bardak' || VOLUME_UNITS.has(unit.key))) { unmatched.push(shown); remaining.push(rest); continue; }
         else { g = (alias.p || 100) * it.qty; how = `birim bilinmiyor, ${it.qty} × ${alias.p || 100} g varsayıldı`; }
       }
-      g = Math.round(g * 10) / 10;
-      const notes = [`Yapay zekâsız yedek mod: USDA "${food.d.replace(/ \(Includes foods for USDA's Food Distribution Program\)/, '')}" tablosuyla eşleştirildi.`];
+      g = quantity(g);
+      if (!g) { unmatched.push(shown); remaining.push(rest); continue; }
+      const notes = [];
+      if (strict && profile.aliases && profile.id.startsWith('usda:')) notes.push('Yüzde, çiğ ürünün yağ oranıdır. Pişmiş kayıtta USDA’nın tavada kavrulmuş kıyma örneği kullanılır.');
+      if (strict && profile.id.startsWith('cofid:')) notes.push('Markasız beyaz veya esmer basmati için CoFID ortalaması kullanılır.');
       if (how) notes.push(how + '.');
       if (alias.note) notes.push(alias.note + '.');
       items.push({ name: shown, qty: [it.qty === null ? '' : String(it.qty), it.unit ? unitLabel(it.unit) : (it.qty === null ? '' : 'adet')].filter(Boolean).join(' '),
-        g, conf: 'düşük', basis: 'veri tabanı', note: notes.join(' '), search: null, brand: null, barcode: null, per100: { ...food.p }, src: { id: food.id, name: food.d } });
+        g, conf: strict ? (how || alias.note ? 'orta' : 'yüksek') : 'düşük', basis: 'veri tabanı', note: notes.join(' '), search: null, brand: null, barcode: null,
+        per100: {...profile.per100}, src: {id: food?.id || profile.id, name: profile.name},
+        profile: strict || match(it.name, true).profile?.id === profile.id ? profile : null });
     }
-    return { items, unmatched, source: db.source };
+    return { items, unmatched, remaining, source: db.source };
   }
-  return { estimate, findFood, stats: () => { load(); return { foods: db.foods.length, aliases: ALIASES.length, source: db.source, built: db.built }; } };
+  return { estimate, findFood, resolveName, profileById, searchProfiles, stats: () => { load(); return { foods: db.foods.length, aliases: ALIASES.length, source: db.source, built: db.built }; } };
 }

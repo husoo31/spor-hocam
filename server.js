@@ -9,6 +9,8 @@ import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { createRefDb, pickBest } from './refdb.js';
 import { createLocalFoods } from './localfoods.js';
+import { createFoodProfiles } from './foodprofiles.js';
+import { energyCheck, portionNutrition, quantity } from './public/nutrition.js';
 import { parseSegments, buildNights, mergeNights } from './sleep.js';
 import { generateVapid, sendWebPush, endpointAllowed, fromB64u } from './webpush.js';
 import { dueReminders, validTz } from './pushrules.js';
@@ -96,7 +98,7 @@ fs.mkdirSync(DATA_DIR, { recursive: true });
 const db = new DatabaseSync(DB_FILE);
 
 // Güncelleme anı güvencesi: açılışta, şema değişikliğinden ÖNCE tutarlı bir kopya alır (start-*.db, son `keep` tanesi). Günlük doğrulanmış yedek aşağıdaki runBackup()'tadır.
-function backupDb(kind, keep) {
+function backupDb(kind, keep, required = false) {
   try {
     if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='users'").get()) return;
     if (!db.prepare('SELECT 1 FROM users LIMIT 1').get()) return; // boş veritabanını yedekleme
@@ -108,9 +110,13 @@ function backupDb(kind, keep) {
     fs.readdirSync(BACKUP_DIR).filter(f => f.startsWith(kind + '-') && f.endsWith('.db')).sort().reverse().slice(keep)
       .forEach(f => fs.unlinkSync(path.join(BACKUP_DIR, f)));
     console.log(`[yedek] ${path.basename(file)} alındı`);
-  } catch (e) { console.error('[yedek] alınamadı:', e.message); }
+  } catch (e) {
+    if (required) throw e;
+    console.error('[yedek] alınamadı:', e.message);
+  }
 }
-backupDb('start', Number(env.BACKUP_KEEP_START) || 5);
+const addingFoodProfiles = !db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='food_profiles'").get();
+backupDb('start', Number(env.BACKUP_KEEP_START) || 5, addingFoodProfiles);
 db.exec(`
 PRAGMA journal_mode=WAL;
 PRAGMA synchronous=NORMAL;
@@ -253,6 +259,7 @@ const refCache = {
 const ref = createRefDb({ env, cache: refCache });
 // Yapay zekâ ve USDA/OFF çökse bile çalışan yerel besin tablosu (USDA SR Legacy kopyası)
 const localFoods = createLocalFoods({ file: path.join(__dirname, 'localdata', 'foods.json') });
+const foodProfiles = createFoodProfiles(db, localFoods);
 function tx(fn) {
   db.exec('BEGIN');
   try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; }
@@ -980,27 +987,38 @@ async function handleLookup(req, res, user) {
   let offSearches = 0;
   const out = [];
   for (const it of items) {
-    const ai = it && it.ai && typeof it.ai === 'object' ? it.ai : null;
+    if (!it || typeof it !== 'object') continue;
+    const barcode = String(it.barcode || '').replace(/\D/g, '');
     let found = null, why = null;
     try {
-      const barcode = String(it.barcode || '').replace(/\D/g, '');
       if (barcode.length >= 8 && barcode.length <= 14) {
         const prod = await ref.offBarcode(barcode);
-        if (prod) found = { ...prod, accepted: true, dist: null, kcalErr: null };
+        if (prod) found = prod;
         else why = 'barcode_not_found';
       }
-      if (!found && !it.brand && it.search && ref.usdaEnabled()) {
+      const local = !found && !barcode && !it.brand && localFoods.resolveName(it.name);
+      const profile = local && foodProfiles.remember(local);
+      if (profile) {
+        out.push({ix:it.ix, ref:{...profile, profile, accepted:it.inferred !== true}, why:null});
+        continue;
+      }
+      if (!found && !barcode && !it.brand && it.search && ref.usdaEnabled()) {
         const cands = await ref.usdaCandidates(String(it.search));
         const toks = String(it.search).toLowerCase().split(/[^a-z]+/).filter(t => t.length > 2 && !STOP.has(t));
-        found = pickBest(cands, ai, toks);
+        found = pickBest(cands, toks);
         if (!found) why = 'no_match';
-      } else if (!found && it.brand && offSearches < 2) {
+      } else if (!found && !barcode && it.brand && offSearches < 2) {
         offSearches++;
         const cands = await ref.offCandidates(`${it.brand} ${it.name || ''}`);
-        found = pickBest(cands, ai, null);
+        const toks = String(it.brand).toLowerCase().split(/[^\p{L}\d]+/u).filter(Boolean);
+        found = pickBest(cands, toks);
         if (!found) why = 'no_match';
       }
     } catch (e) { why = 'unavailable'; console.error('[ref]', e.message); }
+    if (found) {
+      const profile = foodProfiles.reference(found);
+      found = {...found, profile, per100:profile?.per100 || found.per100, accepted:!!(profile && barcode)};
+    }
     out.push({ ix: it.ix, ref: found, why });
   }
   return send(res, 200, { results: out });
@@ -1574,17 +1592,47 @@ async function handleApi(req, res, url) {
   if (p === '/api/foods/search' && m === 'GET') {
     lookupLimit(user.id, 200);
     const db = catalogDb();
-    if (!db) return send(res, 200, { items: [], catalog: false });
     const qs = String(url.searchParams.get('q') || '').slice(0, 80);
-    let items = []; try { items = qs.trim().length >= 2 ? searchCatalog(db, qs, Number(url.searchParams.get('limit')) || 20) : []; } catch (e) { console.error('[katalog] arama hatası:', e.message); }
-    return send(res, 200, { items, catalog: catalogInfo(db) });
+    const limit = Math.max(1, Math.min(50, Math.floor(Number(url.searchParams.get('limit')) || 20)));
+    const standard = qs.trim().length >= 2 ? localFoods.searchProfiles(qs).slice(0, limit).map(p => {
+      const profile = foodProfiles.remember(p);
+      return profile && {id:profile.id, name:profile.name, src:'reference', per100:profile.per100, profile};
+    }).filter(Boolean) : [];
+    let items = [];
+    try {
+      if (db && qs.trim().length >= 2 && standard.length < limit) items = searchCatalog(db, qs, limit - standard.length).map(item => {
+        const profile = foodProfiles.catalog(item);
+        return {...item, per100:profile?.per100 || item.per100, profile};
+      });
+    } catch (e) { console.error('[katalog] arama hatası:', e.message); }
+    const seen = new Set();
+    return send(res, 200, { items:[...standard, ...items].filter(item => {
+      if (!item.profile) return true;
+      if (seen.has(item.profile.id)) return false;
+      seen.add(item.profile.id);
+      return true;
+    }), catalog:db ? catalogInfo(db) : false });
+  }
+  if (p === '/api/foods/profile' && m === 'GET') {
+    const id = String(url.searchParams.get('id') || '').slice(0, 160);
+    const grams = quantity(url.searchParams.get('g') ?? 100);
+    if (!grams) throw new HttpError(400, 'bad_request', 'Geçerli bir gramaj gir.');
+    const profile = foodProfiles.get(id);
+    if (!profile) throw new HttpError(404, 'not_found', 'Besin referansı bulunamadı.');
+    return send(res, 200, {profile, g:grams, nutrition:portionNutrition(profile.per100, grams), energy:energyCheck(profile.per100)});
   }
   if (p === '/api/status' && m === 'GET') return handleStatus(req, res);
   if (p === '/api/offline-estimate' && m === 'POST') {
     const b = await readBody(req, 20000);
     const text = typeof b.text === 'string' ? b.text.slice(0, 2000) : '';
     if (!text.trim()) throw new HttpError(400, 'bad_request', 'Metin boş.');
-    return send(res, 200, localFoods.estimate(text));
+    const result = localFoods.estimate(text, {strict:b.strict === true});
+    result.items = result.items.map(item => {
+      const profile = foodProfiles.remember(item.profile);
+      const per100 = profile?.per100 || item.per100;
+      return {...item, profile, per100, nutrition:portionNutrition(per100, item.g)};
+    });
+    return send(res, 200, result);
   }
   if (p === '/api/lookup' && m === 'POST') return handleLookup(req, res, user);
   const bm = p.match(/^\/api\/barcode\/(\d{8,14})$/);
@@ -1594,6 +1642,8 @@ async function handleApi(req, res, url) {
     try { prod = await ref.offBarcode(bm[1]); }
     catch (e) { throw new HttpError(503, 'ref_unavailable', 'Open Food Facts şu an yanıt vermiyor, biraz sonra tekrar dene.'); }
     if (!prod) throw new HttpError(404, 'not_found', 'Bu barkod Open Food Facts veritabanında bulunamadı.');
+    const profile = foodProfiles.barcodeProfile(prod);
+    if (profile) prod = {...prod, profile, per100:profile.per100};
     return send(res, 200, { product: prod });
   }
 
@@ -1678,7 +1728,13 @@ async function handleApi(req, res, url) {
     if (m === 'PUT') {
       const b = await readBody(req, 1024 * 1024);
       if (!b.data || typeof b.data !== 'object' || Array.isArray(b.data)) throw new HttpError(400, 'bad_request', 'Geçersiz veri.');
-      const s = JSON.stringify(b.data);
+      let data;
+      try { data = foodProfiles.normalizeDocument(id, b.data); }
+      catch (e) {
+        if (e instanceof RangeError) throw new HttpError(400, 'bad_food', e.message);
+        throw e;
+      }
+      const s = JSON.stringify(data);
       if (s.length > 900 * 1024) throw new HttpError(413, 'too_large', 'Kayıt çok büyük.');
       if (q.docCount.get(user.id).n >= 3000) throw new HttpError(413, 'too_many', 'Kayıt sayısı sınırı aşıldı.');
       q.putDoc.run(user.id, id, s, Date.now());

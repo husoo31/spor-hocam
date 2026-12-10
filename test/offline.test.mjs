@@ -32,7 +32,7 @@ const kcal = i => i.per100.kcal * i.g / 100, prot = i => i.per100.protein * i.g 
 let r = L.estimate('2 yumurta, 1 dilim ekmek, bir bardak süt');
 ok(r.items.length === 3 && r.unmatched.length === 0, 'üç kalem de bulundu');
 ok(near(kcal(r.items[0]), 155, 1) && near(r.items[0].g, 100, 0.1), '2 yumurta = 100 g ≈ 155 kcal');
-ok(near(r.items[2].g, 244, 1) && near(kcal(r.items[2]), 149, 2), '1 bardak (200 ml) süt ≈ 244 g ≈ 149 kcal (USDA "cup" ölçüsünden)');
+ok(near(r.items[2].g, 206.26, .01) && near(kcal(r.items[2]), 125.82, .02), '1 bardak (200 ml) süt ≈ 206 g ≈ 126 kcal (USDA cup dönüştürüldü)');
 r = L.estimate('150 g ızgara tavuk göğsü ve 200 g pilav');
 ok(near(kcal(r.items[0]), 248, 1) && near(prot(r.items[0]), 46.5, 0.3), '150 g tavuk göğsü ≈ 248 kcal, 46,5 g protein');
 ok(near(kcal(r.items[1]), 260, 2), '200 g pilav ≈ 260 kcal');

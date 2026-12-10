@@ -8,6 +8,7 @@ import { Readable } from 'node:stream';
 import { DatabaseSync } from 'node:sqlite';
 import { norm } from './localfoods.js';
 import { plausibleMacros } from './refdb.js';
+import { energyCheck } from './public/nutrition.js';
 
 export const OFF_CSV_URL = 'https://static.openfoodfacts.org/data/en.openfoodfacts.org.products.csv.gz';
 const FIELDS = ['kcal', 'protein', 'carbs', 'fat', 'sugar', 'fiber', 'sat', 'sodium'];
@@ -18,14 +19,13 @@ function createSchema(db) {
       id INTEGER PRIMARY KEY, code TEXT, name TEXT NOT NULL, brand TEXT, src TEXT NOT NULL, restaurant TEXT,
       kcal REAL, protein REAL, carbs REAL, fat REAL, sugar REAL, fiber REAL, sat REAL, sodium REAL,
       serving_g REAL, serving_txt TEXT, nutri TEXT, tr INTEGER NOT NULL DEFAULT 0);
-    CREATE UNIQUE INDEX foods_code ON foods(code) WHERE code IS NOT NULL;
+    CREATE UNIQUE INDEX foods_code ON foods(ltrim(code, '0')) WHERE code IS NOT NULL;
     CREATE VIRTUAL TABLE foods_fts USING fts5(name_f, brand_f, rest_f, content='', tokenize='unicode61 remove_diacritics 2', prefix='2 3');
     CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT);`);
 }
 
 /* ------------------------------------------------------------------ kayıt dönüştürme */
 const numOf = v => { if (v === undefined || v === null || v === '') return null; const x = parseFloat(String(v).replace(',', '.')); return isFinite(x) && x >= 0 ? x : null; };
-const r2 = x => x === null || x === undefined ? null : Math.round(x * 100) / 100;
 const clean = s => String(s || '').replace(/\s+/g, ' ').trim();
 
 // Open Food Facts CSV satırı (başlık adıyla) → { rec } ya da { why } (neden elendi: code, country, name, kcal, macros1, macros2, implausible).
@@ -60,7 +60,7 @@ const MENU_COLS = { restoran: 'restaurant', restaurant: 'restaurant', urun: 'nam
   kcal: 'kcal', kalori: 'kcal', protein: 'protein', karbonhidrat: 'carbs', carbs: 'carbs', yag: 'fat', yağ: 'fat', fat: 'fat', seker: 'sugar', şeker: 'sugar', sugar: 'sugar',
   lif: 'fiber', fiber: 'fiber', doymus_yag: 'sat', doymuş_yağ: 'sat', sat: 'sat', sodyum_mg: 'sodium', sodium_mg: 'sodium' };
 export function parseMenuCsv(text) {
-  const lines = String(text).replace(/^﻿/, '').split(/\r?\n/).filter(l => l.trim() && !l.trim().startsWith('#'));
+  const lines = String(text).replace(/^\uFEFF/, '').split(/\r?\n/).filter(l => l.trim() && !l.trim().startsWith('#'));
   if (lines.length < 2) return { rows: [], skipped: 0 };
   const sep = [';', '\t', ','].sort((a, b) => lines[0].split(b).length - lines[0].split(a).length)[0];
   const head = lines[0].split(sep).map(h => MENU_COLS[h.trim().toLocaleLowerCase('tr').replace(/\s+/g, '_')] || null);
@@ -70,10 +70,10 @@ export function parseMenuCsv(text) {
     head.forEach((k, i) => { if (k) o[k] = c[i]; });
     const sv = numOf(o.serving), v = { kcal: numOf(o.kcal), protein: numOf(o.protein), carbs: numOf(o.carbs), fat: numOf(o.fat) };
     if (!clean(o.restaurant) || !clean(o.name) || !(sv > 0) || Object.values(v).some(x => x === null)) { skipped++; continue; }
-    const per = x => x === null ? null : r2(x / sv * 100), rec = { code: null, name: clean(o.name).slice(0, 120), brand: null, src: 'menu', restaurant: clean(o.restaurant).slice(0, 60),
+    const per = x => x === null ? null : x / sv * 100, rec = { code: null, name: clean(o.name).slice(0, 120), brand: null, src: 'menu', restaurant: clean(o.restaurant).slice(0, 60),
       kcal: per(v.kcal), protein: per(v.protein), carbs: per(v.carbs), fat: per(v.fat), sugar: per(numOf(o.sugar)), fiber: per(numOf(o.fiber)), sat: per(numOf(o.sat)), sodium: per(numOf(o.sodium)),
       serving_g: sv, serving_txt: null, nutri: null };
-    if (!plausibleMacros(rec) || (rec.kcal > 0 && Math.abs(rec.kcal - (4 * rec.protein + 4 * rec.carbs + 9 * rec.fat)) / rec.kcal > 0.35 && rec.kcal > 40)) { skipped++; continue; } // kalori makrolarla çok uyuşmuyorsa girmez
+    if (!plausibleMacros(rec) || energyCheck(rec)?.flagged) { skipped++; continue; }
     rows.push(rec);
   }
   return { rows, skipped };
@@ -90,7 +90,7 @@ async function openStream(input) {
   return /\.gz(\?|$)/.test(input) ? s.pipe(zlib.createGunzip()) : s;
 }
 // opts: { input, out, countries:['turkey'], all, menusDir, log }. Geçici dosyaya yazar, bitince yer değiştirir (çalışan sunucu yarım dosya görmez).
-export async function buildCatalog({ input, out, countries = ['turkey'], all = false, loose = true, menusDir, log = () => {} }) {
+export async function buildCatalog({ input, out, countries = ['turkey'], all = false, loose = true, menusDir, log = /** @param {string} message */ (message) => {} }) {
   const tmp = out + '.tmp';
   for (const f of [tmp, tmp + '-journal', tmp + '-wal', tmp + '-shm']) fs.rmSync(f, { force: true });
   const db = new DatabaseSync(tmp);
@@ -99,7 +99,7 @@ export async function buildCatalog({ input, out, countries = ['turkey'], all = f
   const ins = db.prepare(`INSERT OR IGNORE INTO foods(code,name,brand,src,restaurant,kcal,protein,carbs,fat,sugar,fiber,sat,sodium,serving_g,serving_txt,nutri,tr)
     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
   const fts = db.prepare('INSERT INTO foods_fts(rowid,name_f,brand_f,rest_f) VALUES(?,?,?,?)');
-  const put = r => { const x = ins.run(r.code, r.name, r.brand, r.src, r.restaurant, r2(r.kcal), r2(r.protein), r2(r.carbs), r2(r.fat), r2(r.sugar), r2(r.fiber), r2(r.sat), r2(r.sodium), r.serving_g, r.serving_txt, r.nutri, r.tr ? 1 : 0);
+  const put = r => { const x = ins.run(r.code, r.name, r.brand, r.src, r.restaurant, r.kcal, r.protein, r.carbs, r.fat, r.sugar, r.fiber, r.sat, r.sodium, r.serving_g, r.serving_txt, r.nutri, r.tr ? 1 : 0);
     if (x.changes) fts.run(Number(x.lastInsertRowid), norm(r.name), norm(r.brand || ''), norm(r.restaurant || '')); return !!x.changes; };
   const st = { lines: 0, off: 0, partial: 0, menu: 0, menuSkipped: 0, why: { code: 0, country: 0, name: 0, kcal: 0, macros1: 0, macros2: 0, implausible: 0, dup: 0 } };
   db.exec('BEGIN');
