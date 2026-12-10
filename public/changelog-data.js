@@ -169,5 +169,44 @@ window.CHANGELOG = [
       ['yeni', 'Bugün ekranına kalori halkası geldi; kalan kalori, hedefin yüzdesiyle birlikte tek bakışta görünüyor. Sekme geçişlerinde kayan gösterge ve kademeli kart girişi var; hareket azaltma tercihine saygı duyuluyor.'],
       ['yeni', 'Form çekme: kamerayla kısa kayıt sırasında hareketin eşit aralıklı kareleri otomatik seçilip mesaja ekleniyor; video işlenmiyor.'],
       ['iyi', 'Çoklu fotoğraflı mesajlarda model kareleri tek bir hareketin parçaları olarak değerlendirip duruş, eklem hizalaması ve tempo üzerinden form yorumu yapıyor.']],
-    commits: [['c866d38', '2026-12-08 22:02', 'Yeni tasarim sistemi, form kareleri ve coklu gorsel analizi (v0.29)']] },
+    commits: [
+      ['c866d38', '2026-12-08 22:02', 'Yeni tasarim sistemi, form kareleri ve coklu gorsel analizi (v0.29)'],
+      ['9084720', '2026-12-08 22:04', 'test: changelog testi Windows ve surum notu commitleri icin duzeltildi'],
+    ] },
+  { v: 'v0.30', d: '2026-12-08 22:40', title: 'Analiz dönemleri ve kalori kartı', items: [
+      ['fix', 'Analiz özetleri ve grafikler seçilen 7, 14 veya 30 günlük dönemi kullanıyor. Mobilde grafik göstergelerinin görünümü düzeltildi.'],
+      ['iyi', 'Kalori kartının rengi hedefe yaklaştıkça değişiyor. Kalan kalori ve hedef halkası animasyonla açılıyor.'],
+      ['yeni', 'Profilde son vücut yağ ölçümü gösteriliyor. Son 90 gün içindeki ölçüm kalori hedefi hesabında kullanılabiliyor.']],
+    commits: [
+      ['ff76fde', '2026-12-08 22:40', 'Analiz dönemlerini ve mobil göstergeleri düzelt'],
+      ['b9d8514', '2026-12-08 22:55', 'Kalori kartı arka planını dinamik renklendir'],
+      ['d7ed2f3', '2026-12-08 23:01', 'Yağ ölçümü ve kalori kartı animasyonu'],
+    ] },
+  { v: 'v0.31', d: '2026-12-08 23:13', title: 'Antrenman modu ve haftalık kalori değerlendirmesi', items: [
+      ['yeni', 'Antrenman modunda hareketleri sırayla açabilir, son antrenmandaki setlerine bakabilir ve kilo ile tekrarlarını kaydedebilirsin. Geçmiş bir tarih veya farklı bir program günü de seçebilirsin.'],
+      ['yeni', 'Analiz → Haftalık kilo ve kalori değerlendirmesi, son iki haftanın tartı ve yemek kayıtları yeterliyse günlük kalori hedefi öneriyor. Öneriyi onaylayınca kalori ve karbonhidrat hedefleri güncelleniyor.'],
+      ['fix', 'Yağ oranı kaydı mevcut kalori hedefini koruyor. Yeni ölçüm, Profil bölümünde “Hedeflerimi hesapla”ya bastığında hesaba katılıyor.']],
+    commits: [
+      ['65022f8', '2026-12-08 23:13', 'Antrenman modu ekle'],
+      ['3206820', '2026-12-08 23:18', 'Yağ ölçümünde kalori hedefini koru'],
+      ['9a27094', '2026-12-08 23:20', 'Antrenman tarihi ve haftalık değerlendirme'],
+      ['39c006c', '2026-12-08 23:25', 'Antrenman modunda program günü seçimi'],
+    ] },
+  { v: 'v0.32', d: '2026-12-09 20:23', title: 'Günün özeti ve yenilenen sohbet', items: [
+      ['yeni', 'Günün özeti kalori, protein, su ve antrenman setlerini tek yerde gösteriyor. Aynı karttan öğün ekleyebilir veya 200 ml su kaydedebilirsin.'],
+      ['iyi', 'Özet kartları sırayla açılıyor. İlerleme çubukları değer değiştikçe yumuşakça güncelleniyor ve cihazın hareketi azaltma ayarına uyuyor.'],
+      ['iyi', 'Sohbet başlığı, geçmiş paneli ve mesaj alanı yenilendi. Model seçicisi ve yanıtların altındaki model bilgileri kaldırıldı. Model seçimi otomatik yapılıyor.']],
+    commits: [
+      ['8e1f90e', '2026-12-09 20:23', 'Ana ekran ve sohbet deneyimini yenile'],
+      ['ead3462', '2026-12-10 00:04', 'Sohbetten model seçimini ve model bilgisini kaldır'],
+      ['558b226', '2026-12-10 00:16', 'Günün özetine animasyon ekle'],
+    ] },
+  { v: 'v0.33', d: '2026-12-10 21:52', title: 'Öğünlerde tutarlı besin değerleri', items: [
+      ['fix', 'Aynı referans besin ve gramaj, her öğünde aynı kalori ve makroları veriyor. Gramaj değiştiğinde değerler kayıtlı 100 g referansına göre güncelleniyor.'],
+      ['iyi', 'Çiğ ve pişmiş basmati ile farklı yağ oranlarındaki kıymalar ayrı kayıtlardan hesaplanıyor. Ürün aramasında uygun çeşidi seçebilirsin.'],
+      ['fix', 'Bardak ve mililitre dönüşümü kaynak ölçülerine göre düzeltiliyor. Bir bardak süt ile 200 ml süt aynı sonucu veriyor.'],
+      ['yeni', 'Etiket değerlerini “Elle ekle” ile girebilirsin. Geçmiş bir öğünü güncellemek için Düzenle → Standart referansı kontrol et üzerinden yeni değeri görüp onaylayabilirsin.']],
+    commits: [
+      ['748fd41', '2026-12-10 21:52', 'Besin hesaplamalarını kaynak kimliği ve gramaja bağla'],
+    ] },
 ];
