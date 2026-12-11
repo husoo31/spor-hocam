@@ -1,5 +1,6 @@
 
 import { MACROS, applyMealNutrition, energyCheck, nutrientValues, plausibleProfile, portionNutrition, quantity, roundNutrition, scaleNutrition, sumNutrition } from './nutrition.js';
+import { dietView } from './diet-view.js';
 /* ---------- yardımcılar ---------- */
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const pad=n=>String(n).padStart(2,'0');
@@ -74,7 +75,8 @@ const defaultS=()=>({profile:{sex:'m',age:'',height:'',weight:'',act:'1.55',goal
 let S=defaultS();
 const chatDefault=()=>({sessions:[],sid:null,title:'',msgs:[],imgs:[],busy:false,err:'',draft:'',open:false,loading:false,loadingMsgs:false,booted:false,rec:false});
 const hr=new Date().getHours();
-let V={sys:{open:false,busy:false,data:null,err:''},tab:'today',date:TODAY,food:'',mealType:hr<11?'Kahvaltı':hr<16?'Öğle':hr<21?'Akşam':'Atıştırmalık',preview:null,pnotes:[],busy:false,busyMsg:'',err:'',edit:null,undo:null,
+const dietDefault=()=>({snapshot:null,error:'',loading:false,busy:false,readVersion:0,step:null,draft:null,preview:null,day:0,editing:false,menuDraft:null,checkDraft:null,offset:0,historyId:null,historyDay:0});
+let V={diet:dietDefault(),sys:{open:false,busy:false,data:null,err:''},tab:'today',date:TODAY,food:'',mealType:hr<11?'Kahvaltı':hr<16?'Öğle':hr<21?'Akşam':'Atıştırmalık',preview:null,pnotes:[],busy:false,busyMsg:'',err:'',edit:null,undo:null,
   fimgs:[],simgs:[],cap:null,og:{0:true},
   coach:'',coachBusy:false,range:14,
   chat:chatDefault(),
@@ -335,6 +337,7 @@ async function enterApp(user){
   await load();
   await loadBurn();
   V.chat=chatDefault();
+  V.diet=dietDefault();
   applyTheme();
   setTimeout(pushInit,1500);
   Object.assign(V,{tab:S.goals.kcal?'today':'settings',st:'profile',date:TODAY,preview:null,pnotes:[],food:'',err:'',edit:null,undo:null,fimgs:[],simgs:[],spreview:null,sedit:null,coach:'',smsg:null,newCode:null,pending:null,aerr:''});
@@ -347,9 +350,82 @@ async function leaveApp(){
   try{await api('/logout',{method:'POST'})}catch(e){}
   try{localStorage.removeItem('spor-hocam-last')}catch(e){}
   AUTH.cur=null;col=null;dirty.clear();S=defaultS();applyTheme();
-  Object.assign(V,{am:'login',aerr:'',pending:null,smsg:null,newCode:null,chat:chatDefault()});
+  Object.assign(V,{am:'login',aerr:'',pending:null,smsg:null,newCode:null,chat:chatDefault(),diet:dietDefault()});
+}
+async function dietRefresh(checkDate){
+  const state=V.diet,user=AUTH.cur?.id;
+  if(!user||state.busy)return;
+  const readVersion=++state.readVersion;
+  state.loading=true;state.error='';
+  if(V.tab==='diet')render();
+  try{
+    const query=new URLSearchParams({offset:String(state.offset)});
+    if(state.historyId)query.set('history',state.historyId);
+    const day=checkDate||state.snapshot?.checkDate;
+    if(day&&day!==state.snapshot?.today)query.set('day',day);
+    const snapshot=await api('/diet?'+query);
+    if(state.readVersion===readVersion&&V.diet===state&&AUTH.cur?.id===user)state.snapshot=snapshot;
+  }catch(error){
+    if(state.readVersion===readVersion)state.error=errMsg(error);
+  }finally{
+    if(state.readVersion===readVersion){
+      state.loading=false;
+      if(V.tab==='diet'&&V.diet===state)render();
+    }
+  }
+}
+function dietRead(fd){
+  const state=V.diet,next={...state.draft,...Object.fromEntries(fd)};
+  if(state.step===1){
+    next.trainingDays=fd.getAll('trainingDays').map(Number);
+    next.cycle=fd.has('cycle');
+  }
+  if(state.step===2)next.allergies=fd.getAll('allergies');
+  state.draft=next;
+}
+function dietMenuItems(fd){
+  const grams=fd.getAll('grams');
+  return fd.getAll('food').map((foodId,i)=>({foodId,grams:String(grams[i]||'').replace(',','.')}));
+}
+async function dietMutate(path,body){
+  const state=V.diet,plan=state.snapshot?.plan,user=AUTH.cur?.id;
+  if(state.busy||!user)return;
+  state.readVersion++;state.loading=false;state.busy=true;state.error='';
+  try{
+    const result=await api('/diet/'+path,{method:'POST',body:{id:plan?.id,revision:plan?.revision,...body}});
+    if(V.diet!==state||AUTH.cur?.id!==user)return;
+    state.snapshot=result;state.preview=null;state.step=null;state.editing=false;state.menuDraft=null;state.checkDraft=null;
+    state.offset=0;state.historyId=null;
+  }catch(error){state.error=errMsg(error)}
+  finally{state.busy=false;if(V.diet===state)render()}
+}
+function dietCheckFields(fd){
+  return {...Object.fromEntries(fd),trained:fd.has('trained')};
 }
 const FORMS={
+  async dietwizard(fd){
+    const state=V.diet;
+    dietRead(fd);state.error='';
+    if(state.step<2){state.step++;return}
+    const inputs=state.draft;
+    if(inputs.trainingDays.length&&inputs.trainingDays.length!==Number(inputs.training)){
+      state.error='Seçili antrenman günleri haftalık sayıyla aynı olmalı.';state.step=1;return;
+    }
+    try{
+      const result=await api('/diet/preview',{method:'POST',body:inputs});
+      if(V.diet===state){state.preview=result.preview;state.step=3}
+    }catch(error){state.error=errMsg(error)}
+  },
+  async dietmenu(fd){
+    const state=V.diet;
+    state.menuDraft=dietMenuItems(fd);
+    await dietMutate('change',{action:'menu',day:state.day,items:state.menuDraft});
+  },
+  dietcheck(fd){
+    const state=V.diet;
+    state.checkDraft=dietCheckFields(fd);
+    return dietMutate('checkin',{date:state.snapshot.checkDate,...state.checkDraft});
+  },
   manualfood(fd){
     const name=String(fd.get('name')||'').trim(),g=quantity(fd.get('g'));
     const per100=nutrientValues(Object.fromEntries(fd));
@@ -499,7 +575,7 @@ const FORMS={
     Object.keys(chunkN).forEach(k=>delete chunkN[k]);
     HB={};SL={};SLM={last:null,info:null}; // sunucu yakılan kalori ve uyku kayıtlarını da sildi
     S=defaultS();applyTheme();
-    Object.assign(V,{tab:'settings',st:'data',preview:null,spreview:null,edit:null,undo:null,smsg:{ok:true,t:'Tüm verilerin silindi. Hesabın duruyor.'},chat:chatDefault()});
+    Object.assign(V,{tab:'settings',st:'data',preview:null,spreview:null,edit:null,undo:null,smsg:{ok:true,t:'Tüm verilerin silindi. Hesabın duruyor.'},chat:chatDefault(),diet:dietDefault()});
   }
 };
 const AUTHFORMS=['login','register','reset','force'];
@@ -2838,20 +2914,25 @@ function sysPanel(){
 async function loadSys(force){
   if(V.sys.busy)return;
   if(!force&&V.sys.data&&Date.now()-V.sys.data.at<20000)return;
-  V.sys.busy=true;V.sys.err='';render();
+  const paint=()=>{
+    const status=V.tab==='diet'&&!V.sys.open&&document.querySelector('.sysdot');
+    if(status)status.outerHTML=sysDot();
+    else render();
+  };
+  V.sys.busy=true;V.sys.err='';paint();
   try{V.sys.data=await api('/status')}catch(e){V.sys.err=errMsg(e)}
-  V.sys.busy=false;render();
+  V.sys.busy=false;paint();
 }
 function render(){
   const app=document.getElementById('app');
   if(!AUTH.cur||AUTH.cur.mustChange){document.body.classList.remove('chatmode');app.innerHTML=viewAuth();return}
-  const views={today:viewToday,supp:viewSupp,chat:viewChat,hist:viewHistory,stats:viewStats,settings:viewSettings};
+  const views={today:viewToday,supp:viewSupp,chat:viewChat,hist:viewHistory,stats:viewStats,settings:viewSettings,diet:()=>dietView(V.diet,esc)};
   // sohbet yöneticiden kapatıldıysa sekme hiç görünmez (yönetici dahil), açıkken o anda sohbet açıksa Bugün'e dön
   const chatOn=!(AUTH.config&&AUTH.config.chat===false);
   if(!chatOn&&V.tab==='chat'){V.tab='today';V.chat.open=false}
-  const icons={today:'<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="3"/>',supp:'<path d="M8 4a4 4 0 0 1 6 0l6 6a4 4 0 0 1-6 6l-6-6a4 4 0 0 1 0-6Z"/><path d="m11 7 6 6"/>',chat:'<path d="M4 5h16v11H9l-5 4z"/>',hist:'<rect x="4" y="6" width="16" height="14" rx="2"/><path d="M8 3v6m8-6v6M4 10h16"/>',stats:'<path d="M4 20V4m0 16h16M7 16l4-5 3 2 5-7"/>',settings:'<circle cx="12" cy="12" r="3"/><path d="M12 3v2m0 14v2M3 12h2m14 0h2M5.6 5.6 7 7m10 10 1.4 1.4m0-12.8L17 7M7 17l-1.4 1.4"/><circle cx="12" cy="12" r="7"/>'};
+  const icons={diet:'<path d="M12 22V12M12 16C6 16 3 12 3 6c6 0 9 3 9 8M12 12c0-6 3-9 9-9 0 6-3 9-9 9"/>',today:'<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="3"/>',supp:'<path d="M8 4a4 4 0 0 1 6 0l6 6a4 4 0 0 1-6 6l-6-6a4 4 0 0 1 0-6Z"/><path d="m11 7 6 6"/>',chat:'<path d="M4 5h16v11H9l-5 4z"/>',hist:'<rect x="4" y="6" width="16" height="14" rx="2"/><path d="M8 3v6m8-6v6M4 10h16"/>',stats:'<path d="M4 20V4m0 16h16M7 16l4-5 3 2 5-7"/>',settings:'<circle cx="12" cy="12" r="3"/><path d="M12 3v2m0 14v2M3 12h2m14 0h2M5.6 5.6 7 7m10 10 1.4 1.4m0-12.8L17 7M7 17l-1.4 1.4"/><circle cx="12" cy="12" r="7"/>'};
   const icon=k=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[k]}</svg>`;
-  const tabs=[['today',icon('today'),'Bugün'],['supp',icon('supp'),'Takviye'],...(chatOn?[['chat',icon('chat'),'Sohbet']]:[]),['hist',icon('hist'),'Geçmiş'],['stats',icon('stats'),'Analiz'],['settings',icon('settings'),'Ayarlar']];
+  const tabs=[['today',icon('today'),'Bugün'],['supp',icon('supp'),'Takviye'],...(chatOn?[['chat',icon('chat'),'Sohbet']]:[]),['hist',icon('hist'),'Geçmiş'],['stats',icon('stats'),'Analiz'],['diet',icon('diet'),'Diyet'],['settings',icon('settings'),'Ayarlar']];
   app.innerHTML=`<div class="svw"><span class="small mut">👤 ${esc(S.profile.name||AUTH.cur.username)}</span><div class="row" style="gap:8px;margin:0"><div class="sv" id="sv">${statusHtml()}</div>${sysDot()}</div></div>`+(V.sys.open?sysPanel():'')+(views[V.tab]||viewToday)()+`<nav class="tabs" aria-label="Sekmeler"><div><i class="tpill" aria-hidden="true"></i>${tabs.map(([k,i,t])=>`<button data-a="tab" data-t="${k}" class="${V.tab===k?'on':''}" ${V.tab===k?'aria-current="page"':''}><span>${i}</span>${t}</button>`).join('')}</div></nav>`;
   document.body.classList.toggle('chatmode',V.tab==='chat');
   if(V.tab==='chat'&&V.chat.msgs.length&&!V.chat.loadingMsgs)chatScroll();
@@ -2898,7 +2979,44 @@ function toPreviewSupp(i){
 }
 
 const A={
-  tab(ds){V.workoutMode=false;V.tab=ds.t;if(ds.st)V.st=ds.st;V.undo=null;if(ds.t!=='chat')V.chat.open=false;if(ds.t==='chat'&&!V.chat.booted)chatBoot();window.scrollTo(0,0);render()},
+  dietreload(){return dietRefresh()},
+  dietnew(){
+    const state=V.diet,s=state.snapshot;
+    if(!s)return;
+    state.error='';state.step=0;state.preview=null;
+    state.draft=s.plan?{...s.plan.inputs,weight:s.currentWeight,screen:''}:
+      {meals:4,preference:'mixed',budget:'standard',strategy:'balanced',cycle:true,...s.defaults};
+    render();
+  },
+  dietback(){
+    const state=V.diet,form=document.querySelector('[data-f="dietwizard"]');
+    if(form instanceof HTMLFormElement)dietRead(new FormData(form));
+    state.step=Math.max(0,state.step-1);state.error='';render();
+  },
+  dietcancel(){V.diet.step=null;V.diet.error='';render()},
+  dietstart(){
+    const state=V.diet;
+    if(!state.preview)return;
+    return dietMutate('start',{inputs:state.draft});
+  },
+  diettoggle(){
+    const paused=V.diet.snapshot?.plan?.status==='paused';
+    if(paused&&!confirm('Sağlık taramasındaki koşullar hâlâ senin için geçerli değilse planı sürdür.'))return;
+    return dietMutate('change',{action:paused?'resume':'pause',screen:paused?'clear':undefined});
+  },
+  dietadjust(ds){
+    if(!confirm('Yeni Akıllı Diyet kalori hedefini ve menüyü uygula? Önceki diyet planı geçmişe taşınır.'))return;
+    return dietMutate('change',{action:'adjust',kcal:Number(ds.kcal)});
+  },
+  dietcopy(){return dietMutate('checkin',{date:V.diet.snapshot.checkDate,source:'tracker'})},
+  dietday(ds){V.diet.day=Number(ds.day);V.diet.editing=false;V.diet.menuDraft=null;V.diet.error='';render()},
+  dietmenuedit(){V.diet.editing=true;V.diet.menuDraft=null;V.diet.error='';render()},
+  dietmenucancel(){V.diet.editing=false;V.diet.menuDraft=null;V.diet.error='';render()},
+  diethistory(ds){V.diet.historyId=ds.id;V.diet.historyDay=0;return dietRefresh()},
+  diethistoryday(ds){V.diet.historyDay=Number(ds.day);render()},
+  dietclosehistory(){V.diet.historyId=null;return dietRefresh()},
+  dietpage(ds){V.diet.historyId=null;V.diet.offset=Math.max(0,V.diet.offset+Number(ds.dir)*20);return dietRefresh()},
+  tab(ds){V.workoutMode=false;V.tab=ds.t;if(ds.st)V.st=ds.st;V.undo=null;if(ds.t!=='chat')V.chat.open=false;if(ds.t==='chat'&&!V.chat.booted)chatBoot();if(ds.t==='diet')dietRefresh();window.scrollTo(0,0);render()},
   day(ds){const n=addDays(V.date,+ds.n);if(n>TODAY)return;V.date=n;V.workoutIndex=0;V.preview=null;V.err='';V.edit=null;V.undo=null;render()},
   open(ds){V.date=ds.d;V.tab='today';V.preview=null;V.edit=null;V.undo=null;window.scrollTo(0,0);render()},
   hmore(){V.hmore=true;render()},
@@ -3552,11 +3670,30 @@ document.addEventListener('change',e=>{
   else if(k==='import'&&t.files&&t.files[0]){importFile(t.files[0]);t.value=''}
   else if(k==='fimg'||k==='simg'){const files=Array.from(t.files||[]),kd=(t.dataset&&t.dataset.kind)||'label';t.value='';addImgs(k==='fimg'?'fimgs':'simgs',files,kd)}
   else if(k==='chatimg'){const files=Array.from(t.files||[]);t.value='';chatAddImgs(files)}
+  else if(k==='dietfood'&&t instanceof HTMLSelectElement){
+    const row=t.closest('.diet-food-edit'),input=row?.querySelector('input'),note=row?.querySelector('[data-diet-grams]');
+    const option=t.selectedOptions[0];if(!input||!note||!option)return;
+    input.min=option.dataset.min;input.max=option.dataset.max;
+    input.value=String(Math.min(Number(input.max),Math.max(Number(input.min),Number(input.value))));
+    note.textContent=input.min+'–'+input.max+' g';
+    if(t.form)V.diet.menuDraft=dietMenuItems(new FormData(t.form));
+  }
+  else if(k==='dietcheckdate'&&t instanceof HTMLInputElement&&t.value&&t.validity.valid){
+    V.diet.checkDraft=null;
+    dietRefresh(t.value);
+  }
   else if(k==='pphoto'&&t.files&&t.files[0]){const f=t.files[0],pose=t.dataset.pose;t.value='';A.photoadd(f,pose)}
   else if(k==='bcfile'){const f=(t.files||[])[0];t.value='';if(f)A.bcfromfile(f)}
   else if(k==='saddf'&&t.value){const id=t.dataset.id;(V.sf[id]=V.sf[id]||[]).push(t.value);render()}
 });
 document.addEventListener('input',e=>{
+  const field=e.target;
+  if(field instanceof HTMLInputElement||field instanceof HTMLSelectElement){
+    const form=field.form;
+    if(form?.dataset.f==='dietwizard')dietRead(new FormData(form));
+    if(form?.dataset.f==='dietmenu')V.diet.menuDraft=dietMenuItems(new FormData(form));
+    if(form?.dataset.f==='dietcheck')V.diet.checkDraft=dietCheckFields(new FormData(form));
+  }
   const t=e.target,k=t.dataset&&t.dataset.i;if(!k)return;const ds=t.dataset;
   if(k==='food')V.food=t.value;
   else if(k==='chat'){V.chat.draft=t.value;t.style.height='auto';t.style.height=Math.min(120,Math.max(46,t.scrollHeight))+'px'}

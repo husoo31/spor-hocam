@@ -10,6 +10,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { createRefDb, pickBest } from './refdb.js';
 import { createLocalFoods } from './localfoods.js';
 import { createFoodProfiles } from './foodprofiles.js';
+import { createDietStore } from './diet-store.js';
+import { DietError } from './diet-engine.js';
 import { energyCheck, portionNutrition, quantity } from './public/nutrition.js';
 import { parseSegments, buildNights, mergeNights } from './sleep.js';
 import { generateVapid, sendWebPush, endpointAllowed, fromB64u } from './webpush.js';
@@ -103,7 +105,7 @@ function backupDb(kind, keep, required = false) {
     if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='users'").get()) return;
     if (!db.prepare('SELECT 1 FROM users LIMIT 1').get()) return; // boş veritabanını yedekleme
     fs.mkdirSync(BACKUP_DIR, { recursive: true });
-    const stamp = new Date().toISOString().replace(/\..*/, '').replace(/[-:]/g, '').replace('T', '-');
+    const stamp = new Date().toISOString().replace(/[-:Z]/g, '').replace('T', '-').replace('.', '_');
     const file = path.join(BACKUP_DIR, `${kind}-${stamp}.db`);
     if (fs.existsSync(file)) return;
     db.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`);
@@ -115,8 +117,9 @@ function backupDb(kind, keep, required = false) {
     console.error('[yedek] alınamadı:', e.message);
   }
 }
-const addingFoodProfiles = !db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='food_profiles'").get();
-backupDb('start', Number(env.BACKUP_KEEP_START) || 5, addingFoodProfiles);
+const hasTable = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?");
+const needsBackup = ['food_profiles','diet_programs','diet_checkins'].some(table => !hasTable.get(table));
+backupDb('start', Number(env.BACKUP_KEEP_START) || 5, needsBackup);
 db.exec(`
 PRAGMA journal_mode=WAL;
 PRAGMA synchronous=NORMAL;
@@ -1175,7 +1178,7 @@ async function handleAdmin(req, res, p, m, cu, ip) {
     }
     if (action === 'wipe-data') {
       await adminPw(admin, b.adminPassword, ip);
-      q.delDocs.run(target.id); q.chatDelUserMsgs.run(target.id); q.chatDelUser.run(target.id);
+      tx(() => { q.delDocs.run(target.id); q.chatDelUserMsgs.run(target.id); q.chatDelUser.run(target.id); diet.erase(target.id); });
       logAdmin(admin.id, target.id, 'wipe_data');
       return send(res, 200, { ok: true });
     }
@@ -1217,6 +1220,7 @@ function readHealth(userId) {
   try { const r = q.docGet.get(userId, HEALTH_DOC); const d = r ? JSON.parse(r.data) : {}; return { days: d.days || {}, last: d.last || null }; }
   catch (e) { return { days: {}, last: null }; }
 }
+const diet = createDietStore(db, foodProfiles, readHealth, today);
 function writeHealth(userId, h) {
   const days = {};
   Object.keys(h.days).sort().slice(-400).forEach(k => { days[k] = h.days[k]; });
@@ -1589,6 +1593,16 @@ async function handleApi(req, res, url) {
   }
 
   if (p.startsWith('/api/push/')) return handlePush(req, res, user, p, m);
+  if (p === '/api/diet' && m === 'GET') {
+    return send(res, 200, diet.snapshot(user.id, {offset:url.searchParams.get('offset'),historyId:url.searchParams.get('history'),checkDate:url.searchParams.get('day')}));
+  }
+  if (['/api/diet/preview','/api/diet/start','/api/diet/change','/api/diet/checkin'].includes(p) && m === 'POST') {
+    const body = await readBody(req, 20000);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400,'bad_diet','Geçersiz diyet isteği.');
+    if (p === '/api/diet/preview') return send(res, 200, {preview:diet.prepare(body)});
+    if (p === '/api/diet/checkin') return send(res, 200, diet.checkin(user.id, body));
+    return send(res, 200, p === '/api/diet/start' ? diet.start(user.id, body) : diet.change(user.id, body));
+  }
   if (p === '/api/foods/search' && m === 'GET') {
     lookupLimit(user.id, 200);
     const db = catalogDb();
@@ -1718,7 +1732,7 @@ async function handleApi(req, res, url) {
     return send(res, 200, { docs: rows });
   }
   if (p === '/api/docs' && m === 'DELETE') {
-    tx(() => { q.delDocs.run(user.id); q.chatDelUserMsgs.run(user.id); q.chatDelUser.run(user.id); });
+    tx(() => { q.delDocs.run(user.id); q.chatDelUserMsgs.run(user.id); q.chatDelUser.run(user.id); diet.erase(user.id); });
     return send(res, 200, { ok: true });
   }
   const dm = p.match(/^\/api\/docs\/([^/]+)$/);
@@ -1801,7 +1815,7 @@ const server = http.createServer(async (req, res) => {
     serveStatic(req, res, url);
   } catch (e) {
     if (res.headersSent) return res.end();
-    if (e instanceof HttpError) return send(res, e.status, { error: e.message, code: e.code });
+    if (e instanceof HttpError || e instanceof DietError) return send(res, e.status, { error: e.message, code: e.code });
     console.error('beklenmeyen hata:', e);
     send(res, 500, { error: 'Sunucu hatası, tekrar dene.', code: 'server_error' });
   }
