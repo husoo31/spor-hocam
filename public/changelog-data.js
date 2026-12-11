@@ -209,4 +209,13 @@ window.CHANGELOG = [
     commits: [
       ['748fd41', '2026-12-10 21:52', 'Besin hesaplamalarını kaynak kimliği ve gramaja bağla'],
     ] },
+  { v: 'v0.34', d: '2026-12-11 13:19', title: 'Akıllı Diyet ve hedef kilo', items: [
+      ['yeni', 'Diyet sekmesinde profil bilgilerinle başlayan bir sihirbaz var. Kas ve güç koruma, dengeli kilo kaybı veya hedef tarih öncelikli stratejiyi seçebilirsin.'],
+      ['yeni', 'Hedef tarih önceliği seçtiğin kilo ve tarihi aynen saklıyor. Gereken haftalık değişim, teorik enerji farkı ve uygulanabilir kalori hedefi ayrı gösteriliyor. Seçilen tarih güvenli sınırlar içinde mümkün görünmüyorsa en erken varış tahmini gösteriliyor.'],
+      ['yeni', 'Antrenman ve dinlenme günleri için kalori ve makro hedefleri oluşturabiliyorsun. Yedi günlük menü doğrulanmış besin kayıtlarını kullanıyor. Menüde porsiyonları ve alternatifleri düzenleyebilirsin.'],
+      ['yeni', 'Diyet günlüğü kendi tartı, adım, kalori ve antrenman kayıtlarını tutuyor. Bugün ve Analiz mevcut hedeflerini kullanıyor. İstersen seçtiğin günün kayıtlarını diyet günlüğüne kopyalayabilirsin.'],
+      ['yeni', 'Kilo grafikleri ve haftalık rapor ilerlemeni gösteriyor. Kalori değişikliği önerileri onayınla uygulanıyor. Diyeti duraklatabilir, sürdürebilir ve önceki planlarını açabilirsin.']],
+    commits: [
+      ['3c02ca0', '2026-12-11 13:19', 'Bağımsız Akıllı Diyet ve hedef kilo modülünü ekle'],
+    ] },
 ];
