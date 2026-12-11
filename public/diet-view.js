@@ -1,4 +1,5 @@
 const DAYS = ['Pzt','Sal','Çar','Per','Cum','Cmt','Paz'];
+const TRAINING_OPTIONS = [['0','Spor yapmıyorum'], ...DAYS.map((_,i)=>[String(i+1),`${i+1} gün`])];
 const STRATEGIES = {
   preserve: ['Kas ve güç koruma', 'Daha kontrollü kalori açığı ve daha yüksek protein hedefiyle antrenman performansını korumaya öncelik verir.'],
   balanced: ['Dengeli kilo kaybı', 'Kilo değişim hızıyla antrenman performansı arasında denge kurar.'],
@@ -67,7 +68,8 @@ function estimate(c, inputs, live = null) {
 
 function targetCards(plan, day) {
   const {targets} = plan.calculation, training = plan.inputs.trainingDays.includes(wd(day));
-  return `<div class="card"><h3>Günlük hedefler</h3><p class="small mut">${training?'Antrenman günü':'Dinlenme günü'} · Haftalık günlük ortalama ${fmt(targets.average.kcal)} kcal</p>
+  const dayLabel = plan.inputs.training ? (training?'Antrenman günü':'Dinlenme günü') : 'Her gün';
+  return `<div class="card"><h3>Günlük hedefler</h3><p class="small mut">${dayLabel} · Haftalık günlük ortalama ${fmt(targets.average.kcal)} kcal</p>
     ${macroCards(targets[training?'training':'rest'])}
     ${targets.cycled?`<div class="diet-grid diet-cycle">${stat('Antrenman',fmt(targets.training.kcal),'kcal')}${stat('Antrenman karbonhidratı',fmt(targets.training.carbs),'g')}${stat('Dinlenme',fmt(targets.rest.kcal),'kcal')}${stat('Dinlenme karbonhidratı',fmt(targets.rest.carbs),'g')}</div>`:plan.inputs.cycle?'<p class="note">Mevcut sınırlar ve haftalık program için ortak günlük hedef kullanılıyor.</p>':''}</div>`;
 }
@@ -100,12 +102,12 @@ function wizard(state, esc) {
     ${present.length?`<details class="diet-details"><summary>Mevcut bilgileri gör ve düzenle</summary><div class="diet-fields">${present.map(core).join('')}</div></details>`:''}`;
   else if(step===1)form=`<h3>Hareket ve öğün düzeni</h3><div class="diet-fields">
     ${field('steps','Günlük ortalama adım',d,esc,{min:0,max:35000,step:1})}
-    ${field('training','Haftalık antrenman sayısı',d,esc,{min:0,max:7,step:1})}
+    ${select('training','Haftalık antrenman sayısı',{...d,training:String(d.training??'')},TRAINING_OPTIONS)}
     ${select('activity','Antrenman dışı fiziksel aktivite',d,[['low','Çoğunlukla oturarak'],['light','Gün içinde hafif hareket'],['moderate','Ayakta veya hareketli iş'],['high','Fiziksel iş']])}
     ${field('bodyFat','Yağ oranı, varsa (%)',d,esc,{min:3,max:65,required:false})}
     ${field('meals','Günlük öğün sayısı',d,esc,{min:2,max:6,step:1})}</div>
-    <fieldset class="diet-options"><legend>Antrenman günleri (isteğe bağlı)</legend><div class="diet-checks">${DAYS.map((day,i)=>`<label><input type="checkbox" name="trainingDays" value="${i}" ${d.trainingDays?.includes(i)?'checked':''}>${day}</label>`).join('')}</div><p class="note">Boş bırakırsan seçtiğin sayıya göre günler haftaya dağıtılır.</p></fieldset>
-    <div class="diet-checks"><label><input type="checkbox" name="cycle" ${d.cycle?'checked':''}>Antrenman ve dinlenme günlerinde farklı kalori ve karbonhidrat</label></div>`;
+    <fieldset class="diet-options" data-diet-training ${String(d.training)==='0'?'hidden disabled':''}><legend>Antrenman günleri (isteğe bağlı)</legend><div class="diet-checks">${DAYS.map((day,i)=>`<label><input type="checkbox" name="trainingDays" value="${i}" ${d.trainingDays?.includes(i)?'checked':''}>${day}</label>`).join('')}</div><p class="note">Boş bırakırsan seçtiğin sayıya göre günler haftaya dağıtılır.</p>
+    <div class="diet-checks"><label><input type="checkbox" name="cycle" ${d.cycle?'checked':''}>Antrenman ve dinlenme günlerinde farklı kalori ve karbonhidrat</label></div></fieldset>`;
   else form=`<h3>Beslenme tercihleri ve strateji</h3><div class="diet-fields">
     ${select('preference','Beslenme biçimi',d,[['mixed','Karma'],['vegetarian','Vejetaryen'],['vegan','Vegan'],['pescatarian','Balık tüketiyorum']])}
     ${select('budget','Bütçe',d,[['economy','Ekonomik'],['standard','Orta'],['flexible','Esnek']])}</div>
@@ -152,7 +154,7 @@ function menu(plan, selected, state, esc, mode='active') {
     }).join('')}</section>`).join('');
   return `<div class="card"><h3>${mode==='preview'?'Menü örneği':mode==='history'?'Geçmiş haftalık menü':'Haftalık menü'}</h3>
     ${mode==='preview'?'':`<div class="seg diet-days" aria-label="${mode==='history'?'Geçmiş menü günü':'Menü günü'}">${DAYS.map((name,i)=>`<button data-a="${mode==='history'?'diethistoryday':'dietday'}" data-day="${i}" class="${i===day.day?'on':''}" aria-pressed="${i===day.day}">${name}</button>`).join('')}</div>`}
-    <p class="small mut">${DAYS[day.day]} · ${day.training?'Antrenman':'Dinlenme'} · Hedef ${fmt(day.target.kcal)} kcal</p>
+    <p class="small mut">${DAYS[day.day]} · ${plan.inputs.training?(day.training?'Antrenman · ':'Dinlenme · '):''}Hedef ${fmt(day.target.kcal)} kcal</p>
     ${macroCards(day.totals)}
     ${Math.abs(day.totals.kcal-day.target.kcal)>day.target.kcal*.05||day.totals.protein<day.target.protein*.90?'<p class="note">Menü toplamı günlük hedeften farklı. Porsiyonları menü üzerinden düzenleyebilirsin.</p>':''}
     ${editing?`<form data-f="dietmenu">${rows}<div class="btnrow"><button type="button" class="btn alt" data-a="dietmenucancel">İptal</button><button class="btn">Menüyü kaydet</button></div></form>`:

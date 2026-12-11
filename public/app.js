@@ -309,6 +309,7 @@ async function api(path,opts){
   if(!r.ok){
     const err=new Error((j&&j.error)||('Sunucu hatası ('+r.status+')'));
     err.code=(j&&j.code)||('http_'+r.status);err.status=r.status;
+    if(j?.code==='diet_disabled')AUTH.config.diet=false;
     if(r.status===401&&!/^\/(login|me|register|reset)/.test(path))unauth();
     throw err;
   }
@@ -377,8 +378,8 @@ async function dietRefresh(checkDate){
 function dietRead(fd){
   const state=V.diet,next={...state.draft,...Object.fromEntries(fd)};
   if(state.step===1){
-    next.trainingDays=fd.getAll('trainingDays').map(Number);
-    next.cycle=fd.has('cycle');
+    next.trainingDays=next.training==='0'?[]:fd.getAll('trainingDays').map(Number);
+    next.cycle=next.training!=='0'&&fd.has('cycle');
   }
   if(state.step===2)next.allergies=fd.getAll('allergies');
   state.draft=next;
@@ -519,9 +520,11 @@ const FORMS={
     V.adm.newInvite=r.code;V.adm.data=await api('/admin/overview');
   },
   async adm_settings(fd){
-    const body={registration:String(fd.get('registration')),aiUserLimit:String(fd.get('aiUserLimit')),aiGlobalLimit:String(fd.get('aiGlobalLimit')),maxUsers:String(fd.get('maxUsers')),showAccessLog:fd.get('showAccessLog')==='on',chatEnabled:fd.get('chatEnabled')==='on'};
+    const body={registration:String(fd.get('registration')),aiUserLimit:String(fd.get('aiUserLimit')),aiGlobalLimit:String(fd.get('aiGlobalLimit')),maxUsers:String(fd.get('maxUsers')),showAccessLog:fd.get('showAccessLog')==='on',chatEnabled:fd.get('chatEnabled')==='on',dietEnabled:fd.get('dietEnabled')==='on'};
+    if(body.registration===V.adm.data?.settings.registration)delete body.registration;
     const pw=String(fd.get('adminPassword')||'');if(pw)body.adminPassword=pw;
     await api('/admin/settings',{method:'POST',body});
+    AUTH.config.diet=body.dietEnabled;
     V.adm.data=await api('/admin/overview');V.smsg={ok:true,t:'Ayarlar kaydedildi.'};
     // sohbet açılıp kapandıysa kendi ekranında da hemen görünsün
     try{const me=await api('/me');if(me&&me.config)AUTH.config=me.config}catch(e){}
@@ -2863,6 +2866,7 @@ function admSystem(){
     <div class="grid2" style="margin-top:10px"><div><label for="su">Kişi başı günlük YZ limiti</label><input id="su" name="aiUserLimit" inputmode="numeric" value="${S_.aiUserLimit}"></div><div><label for="sg">Toplam günlük YZ limiti</label><input id="sg" name="aiGlobalLimit" inputmode="numeric" value="${S_.aiGlobalLimit}"></div>
     <div><label for="sm2">En fazla kullanıcı</label><input id="sm2" name="maxUsers" inputmode="numeric" value="${S_.maxUsers}"></div></div>
     <label class="chk" style="margin-top:14px;align-items:flex-start"><input type="checkbox" name="chatEnabled" ${S_.chatEnabled?'checked':''} style="margin-top:2px"><span>💬 Sohbet sekmesi açık <span class="mut small">(kapatınca sohbet sekmesi yönetici dahil herkese kaybolur ve asistana mesaj gönderilemez. Sohbetler silinmez; yeniden açınca aynı yerlerinde geri gelir. Diğer yapay zekâ özellikleri —koç yorumu, takviye ve etiket okuma— bundan etkilenmez.)</span></span></label>
+    <label class="chk" style="margin-top:14px;align-items:flex-start"><input type="checkbox" name="dietEnabled" ${S_.dietEnabled?'checked':''} style="margin-top:2px"><span>Diyet sekmesi açık <span class="mut small">Kapattığında Diyet tüm hesaplardan gizlenir. Yeniden açtığında kayıtlı planlar ve günlükler geri gelir.</span></span></label>
     <label class="chk" style="margin-top:14px;align-items:flex-start"><input type="checkbox" name="showAccessLog" ${S_.showAccessLog?'checked':''} style="margin-top:2px"><span>Kullanıcılar, verilerine baktığımı kendi ekranlarında görsün <span class="mut small">(kapalıyken yalnızca şifre sıfırlama, veri silme gibi hesabı etkileyen işlemler görünür)</span></span></label>
     <p class="small mut" style="margin:10px 0 0">Kaydı herkese açmak için şifreni gir (diğer değişikliklerde boş bırakabilirsin).</p>${admPwField('apw5').replace(' required','')}
     <button class="btn full" style="margin-top:12px">Kaydet</button></form></div>
@@ -2930,9 +2934,11 @@ function render(){
   // sohbet yöneticiden kapatıldıysa sekme hiç görünmez (yönetici dahil), açıkken o anda sohbet açıksa Bugün'e dön
   const chatOn=!(AUTH.config&&AUTH.config.chat===false);
   if(!chatOn&&V.tab==='chat'){V.tab='today';V.chat.open=false}
+  const dietOn=AUTH.config.diet!==false;
+  if(!dietOn&&V.tab==='diet'){V.tab='today';V.diet=dietDefault()}
   const icons={diet:'<path d="M12 22V12M12 16C6 16 3 12 3 6c6 0 9 3 9 8M12 12c0-6 3-9 9-9 0 6-3 9-9 9"/>',today:'<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="3"/>',supp:'<path d="M8 4a4 4 0 0 1 6 0l6 6a4 4 0 0 1-6 6l-6-6a4 4 0 0 1 0-6Z"/><path d="m11 7 6 6"/>',chat:'<path d="M4 5h16v11H9l-5 4z"/>',hist:'<rect x="4" y="6" width="16" height="14" rx="2"/><path d="M8 3v6m8-6v6M4 10h16"/>',stats:'<path d="M4 20V4m0 16h16M7 16l4-5 3 2 5-7"/>',settings:'<circle cx="12" cy="12" r="3"/><path d="M12 3v2m0 14v2M3 12h2m14 0h2M5.6 5.6 7 7m10 10 1.4 1.4m0-12.8L17 7M7 17l-1.4 1.4"/><circle cx="12" cy="12" r="7"/>'};
   const icon=k=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[k]}</svg>`;
-  const tabs=[['today',icon('today'),'Bugün'],['supp',icon('supp'),'Takviye'],...(chatOn?[['chat',icon('chat'),'Sohbet']]:[]),['hist',icon('hist'),'Geçmiş'],['stats',icon('stats'),'Analiz'],['diet',icon('diet'),'Diyet'],['settings',icon('settings'),'Ayarlar']];
+  const tabs=[['today',icon('today'),'Bugün'],['supp',icon('supp'),'Takviye'],...(chatOn?[['chat',icon('chat'),'Sohbet']]:[]),['hist',icon('hist'),'Geçmiş'],['stats',icon('stats'),'Analiz'],...(dietOn?[['diet',icon('diet'),'Diyet']]:[]),['settings',icon('settings'),'Ayarlar']];
   app.innerHTML=`<div class="svw"><span class="small mut">👤 ${esc(S.profile.name||AUTH.cur.username)}</span><div class="row" style="gap:8px;margin:0"><div class="sv" id="sv">${statusHtml()}</div>${sysDot()}</div></div>`+(V.sys.open?sysPanel():'')+(views[V.tab]||viewToday)()+`<nav class="tabs" aria-label="Sekmeler"><div><i class="tpill" aria-hidden="true"></i>${tabs.map(([k,i,t])=>`<button data-a="tab" data-t="${k}" class="${V.tab===k?'on':''}" ${V.tab===k?'aria-current="page"':''}><span>${i}</span>${t}</button>`).join('')}</div></nav>`;
   document.body.classList.toggle('chatmode',V.tab==='chat');
   if(V.tab==='chat'&&V.chat.msgs.length&&!V.chat.loadingMsgs)chatScroll();
@@ -3690,7 +3696,13 @@ document.addEventListener('input',e=>{
   const field=e.target;
   if(field instanceof HTMLInputElement||field instanceof HTMLSelectElement){
     const form=field.form;
-    if(form?.dataset.f==='dietwizard')dietRead(new FormData(form));
+    if(form?.dataset.f==='dietwizard'){
+      if(field.name==='training'){
+        const options=form.querySelector('[data-diet-training]');
+        if(options instanceof HTMLFieldSetElement)options.hidden=options.disabled=field.value==='0';
+      }
+      dietRead(new FormData(form));
+    }
     if(form?.dataset.f==='dietmenu')V.diet.menuDraft=dietMenuItems(new FormData(form));
     if(form?.dataset.f==='dietcheck')V.diet.checkDraft=dietCheckFields(new FormData(form));
   }

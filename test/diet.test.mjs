@@ -112,6 +112,19 @@ test('haftalık rapor yeterli veri, uyum ve performansa göre öneriyi sınırla
   assert.equal(reviewDiet(plan,now,daily).suggestion,null);
 });
 
+test('spor yapmayan kullanıcı için günlük hedef ve antrenmansız menü oluşturulur',()=>{
+  const input=dietInputs({...adult,training:0,cycle:true,meals:5},now);
+  assert.deepEqual(input.trainingDays,[]);
+  assert.equal(input.cycle,false);
+  const calc=calculateDiet(input,now);
+  assert.ok(calculateDiet({...input,steps:0},now).tdee<calc.tdee);
+  assert.equal(calc.targets.cycled,false);
+  assert.deepEqual(calc.targets.training,calc.targets.rest);
+  const menu=weeklyMenu(input,calc,menuFoods(input,refs));
+  assert.equal(menu.length,7);
+  assert.ok(menu.every(day=>!day.training&&day.meals.length===5&&day.meals.every(m=>!m.label.startsWith('Antrenman'))));
+});
+
 test('HTTP: hesap yalıtımı, yedekli migration, menü, duraklatma, arşiv ve haftalık onay',async()=>{
   const dir=await mkdtemp(join(tmpdir(),'sh-diet-')),port=18361,base='http://127.0.0.1:'+port;
   let srv,log='';
@@ -250,12 +263,28 @@ test('HTTP: hesap yalıtımı, yedekli migration, menü, duraklatma, arşiv ve h
     assert.ok(Math.abs(changed.deadline.neededWeek+6.7)<1e-10);
     assert.ok(changed.projection.earliest>changed.plan.inputs.date);
     const live=changed.plan.id;
+    assert.equal((await req('GET','/me')).config.diet,true);
+    assert.equal((await req('GET','/admin/overview')).settings.dietEnabled,true);
+    await req('POST','/admin/settings',{dietEnabled:false},403,1);
+    await req('POST','/admin/settings',{dietEnabled:'false'},400);
+    await req('POST','/admin/settings',{dietEnabled:false});
+    assert.equal((await req('GET','/me',undefined,200,1)).config.diet,false);
+    assert.equal((await req('GET','/admin/overview')).settings.dietEnabled,false);
+    assert.equal((await req('GET','/diet',undefined,503)).code,'diet_disabled');
+    assert.equal((await req('GET','/diet?history='+prior,undefined,503,1)).code,'diet_disabled');
+    for(const route of ['preview','start','change','checkin']){
+      assert.equal((await req('POST','/diet/'+route,{},503,1)).code,'diet_disabled');
+    }
+    assert.deepEqual((await req('GET','/docs')).docs.find(x=>x.id==='core').data,core);
     await stop();await launch();
+    assert.equal((await req('GET','/me')).config.diet,false);
+    await req('POST','/admin/settings',{dietEnabled:true});
     const resumed=await req('GET','/diet');
     assert.equal(resumed.plan.id,live);
     assert.equal(resumed.plan.inputs.date,deadline.date);
     assert.equal(resumed.plan.inputs.target,deadline.target);
     assert.equal(resumed.currentDay.weight,81.7);
+    assert.equal((await req('GET','/diet?history='+prior)).selected.id,prior);
     await req('DELETE','/docs');
     assert.equal((await req('GET','/diet')).plan,null);
     await req('GET','/diet?history='+prior,undefined,404);

@@ -58,6 +58,7 @@ const SETTING_DEFAULTS = () => ({
   max_users: String(Number(env.MAX_USERS) || 10),
   // Sohbet sekmesi (yapay zekâ asistanı) açık mı? Yönetim panelinden kapatılır.
   chat_enabled: env.CHAT_ENABLED === 'false' ? 'false' : 'true',
+  diet_enabled: 'true',
   // Kullanıcılar, yöneticinin verilerine baktığını (view_data) kendi ekranlarında görsün mü? Varsayılan: hayır.
   show_access_log: 'false',
 });
@@ -1057,7 +1058,7 @@ async function handleAdmin(req, res, p, m, cu, ip) {
       invites: q.invList.all().map(r => ({ id: r.id, code: r.code, label: r.label, maxUses: r.max_uses, uses: r.uses, expires: r.expires, created: r.created,
         status: !r.active ? 'iptal' : r.expires && r.expires < now ? 'süresi doldu' : r.max_uses && r.uses >= r.max_uses ? 'doldu' : 'geçerli' })),
       masterInvite: !!env.INVITE_CODE,
-      settings: { registration: getSetting('registration'), aiUserLimit: Number(getSetting('ai_user_limit')), aiGlobalLimit: Number(getSetting('ai_global_limit')), maxUsers: Number(getSetting('max_users')), showAccessLog: getSetting('show_access_log') === 'true', chatEnabled: chatEnabled() },
+      settings: { registration: getSetting('registration'), aiUserLimit: Number(getSetting('ai_user_limit')), aiGlobalLimit: Number(getSetting('ai_global_limit')), maxUsers: Number(getSetting('max_users')), showAccessLog: getSetting('show_access_log') === 'true', chatEnabled: chatEnabled(), dietEnabled: dietEnabled() },
       backup: backupInfo(),
       stats: { users: users.length, aiToday: q.usageSum.get(day).n, aiCache: q.cacheCount.get().n, foodCache: q.foodCacheCount.get().n, dbBytes: dbBytes() },
       system: {
@@ -1111,6 +1112,10 @@ async function handleAdmin(req, res, p, m, cu, ip) {
     if (b.maxUsers !== undefined) out.max_users = String(intIn(b.maxUsers, 1, 1000, 'En fazla kullanıcı'));
     if (b.showAccessLog !== undefined) out.show_access_log = b.showAccessLog ? 'true' : 'false';
     if (b.chatEnabled !== undefined) out.chat_enabled = b.chatEnabled ? 'true' : 'false'; // kapatınca sohbet herkese kapanır
+    if (b.dietEnabled !== undefined) {
+      if (typeof b.dietEnabled !== 'boolean') throw new HttpError(400, 'bad_request', 'Geçersiz diyet ayarı.');
+      out.diet_enabled = String(b.dietEnabled);
+    }
     if (b.registration === 'open') await adminPw(admin, b.adminPassword, ip);   // herkese açmak riskli: şifre iste
     tx(() => { for (const [k, v] of Object.entries(out)) q.setPut.run(k, v); });
     logAdmin(admin.id, null, 'update_settings', out);
@@ -1221,6 +1226,10 @@ function readHealth(userId) {
   catch (e) { return { days: {}, last: null }; }
 }
 const diet = createDietStore(db, foodProfiles, readHealth, today);
+const dietEnabled = () => getSetting('diet_enabled') === 'true';
+function requireDiet() {
+  if (!dietEnabled()) throw new HttpError(503, 'diet_disabled', 'Diyet şu anda yönetici tarafından kapatılmış.');
+}
 function writeHealth(userId, h) {
   const days = {};
   Object.keys(h.days).sort().slice(-400).forEach(k => { days[k] = h.days[k]; });
@@ -1457,7 +1466,7 @@ async function handleApi(req, res, url) {
     if (c && c.user.disabled) c = null;
     return send(res, 200, {
       user: c ? publicUser(c.user) : null,
-      config: { registration: regMode(), hasUsers: q.userCount.get().n > 0, ai: aiEnabled(), chat: chatEnabled(), images: { maxCount: 4, mediaTypes: IMG_TYPES }, ref: { usda: ref.usdaEnabled(), off: true } },
+      config: { registration: regMode(), hasUsers: q.userCount.get().n > 0, ai: aiEnabled(), chat: chatEnabled(), diet: dietEnabled(), images: { maxCount: 4, mediaTypes: IMG_TYPES }, ref: { usda: ref.usdaEnabled(), off: true } },
     });
   }
 
@@ -1594,10 +1603,12 @@ async function handleApi(req, res, url) {
 
   if (p.startsWith('/api/push/')) return handlePush(req, res, user, p, m);
   if (p === '/api/diet' && m === 'GET') {
+    requireDiet();
     return send(res, 200, diet.snapshot(user.id, {offset:url.searchParams.get('offset'),historyId:url.searchParams.get('history'),checkDate:url.searchParams.get('day')}));
   }
   if (['/api/diet/preview','/api/diet/start','/api/diet/change','/api/diet/checkin'].includes(p) && m === 'POST') {
     const body = await readBody(req, 20000);
+    requireDiet();
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400,'bad_diet','Geçersiz diyet isteği.');
     if (p === '/api/diet/preview') return send(res, 200, {preview:diet.prepare(body)});
     if (p === '/api/diet/checkin') return send(res, 200, diet.checkin(user.id, body));

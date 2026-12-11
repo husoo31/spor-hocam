@@ -48,19 +48,20 @@ export function dietInputs(raw, today) {
   const age = number(raw.age, 1, 120, 'Yaş', true);
   if (age < 18 || age >= 80) expert('Otomatik plan 18–79 yaş aralığındaki yetişkinler için kullanılabilir.');
   if (raw.screen !== 'clear') expert('Gebelik, emzirme, yeme bozukluğu, özel tedavi gerektiren durumlar ve belirsiz sağlık durumları otomatik plan kapsamı dışındadır.');
+  const training = number(raw.training, 0, 7, 'Haftalık antrenman sayısı', true);
   const inputs = {
     age, weight: number(raw.weight, 25, 300, 'Mevcut kilo'),
     target: number(raw.target, 25, 300, 'Hedef kilo'), height: number(raw.height, 120, 230, 'Boy'),
     sex: choice(raw.sex, ['m', 'f'], 'Formülde kullanılacak cinsiyeti'),
     date: String(raw.date || ''), steps: number(raw.steps, 0, 35000, 'Ortalama adım', true),
-    training: number(raw.training, 0, 7, 'Haftalık antrenman sayısı', true),
+    training,
     activity: choice(raw.activity, Object.keys(ACTIVITY), 'Günlük aktivite seviyesini'),
     bodyFat: raw.bodyFat === '' || raw.bodyFat == null ? null : number(raw.bodyFat, 3, 65, 'Yağ oranı'),
     meals: number(raw.meals, 2, 6, 'Günlük öğün sayısı', true),
     preference: choice(raw.preference, ['mixed', 'vegetarian', 'vegan', 'pescatarian'], 'Beslenme tercihini'),
     budget: choice(raw.budget, ['economy', 'standard', 'flexible'], 'Bütçe seviyesini'),
     strategy: choice(raw.strategy, Object.keys(STRATEGIES), 'Diyet stratejisini'),
-    cycle: raw.cycle === true,
+    cycle: training > 0 && raw.cycle === true,
     allergies: [],
     trainingDays: [],
   };
