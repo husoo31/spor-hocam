@@ -218,4 +218,10 @@ window.CHANGELOG = [
     commits: [
       ['3c02ca0', '2026-12-11 13:19', 'Bağımsız Akıllı Diyet ve hedef kilo modülünü ekle'],
     ] },
+  { v: 'v0.35', d: '2026-12-11 13:53', title: 'Antrenmansız diyet planı ve yönetici ayarı', items: [
+      ['yeni', 'Diyet sihirbazının Hareket ve öğün düzeni adımında “Spor yapmıyorum” seçeneği var. Kalori hesabı günlük hareketi ve adımları kullanıyor. Menü, antrenmana özel öğünler olmadan hazırlanıyor.'],
+      ['yeni', 'Yönetici, Ayarlar → Yönetim → Sistem bölümünden Diyet sekmesini tüm hesaplar için açıp kapatabiliyor. Yeniden açıldığında kayıtlı diyet planları ve günlükler kullanılabiliyor.']],
+    commits: [
+      ['584b37c', '2026-12-11 13:53', 'Diyete antrenmansız plan ve yönetici ayarı ekle'],
+    ] },
 ];
