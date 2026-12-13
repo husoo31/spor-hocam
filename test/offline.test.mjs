@@ -34,7 +34,7 @@ ok(r.items.length === 3 && r.unmatched.length === 0, 'üç kalem de bulundu');
 ok(near(kcal(r.items[0]), 155, 1) && near(r.items[0].g, 100, 0.1), '2 yumurta = 100 g ≈ 155 kcal');
 ok(near(r.items[2].g, 206.26, .01) && near(kcal(r.items[2]), 125.82, .02), '1 bardak (200 ml) süt ≈ 206 g ≈ 126 kcal (USDA cup dönüştürüldü)');
 r = L.estimate('150 g ızgara tavuk göğsü ve 200 g pilav');
-ok(near(kcal(r.items[0]), 248, 1) && near(prot(r.items[0]), 46.5, 0.3), '150 g tavuk göğsü ≈ 248 kcal, 46,5 g protein');
+ok(near(kcal(r.items[0]), 226.5, 0.01) && near(prot(r.items[0]), 45.81, 0.01), '150 g ızgara tavuk göğsü = 226,5 kcal, 45,81 g protein');
 ok(near(kcal(r.items[1]), 260, 2), '200 g pilav ≈ 260 kcal');
 r = L.estimate('1 yemek kaşığı zeytinyağı'); ok(near(kcal(r.items[0]), 119, 2), '1 yemek kaşığı zeytinyağı ≈ 119 kcal');
 r = L.estimate('3 dilim pizza ve kola'); ok(r.items.length === 2 && near(r.items[0].g, 300, 0.1), 'pizza (3 dilim) ve kola birlikte işlendi');

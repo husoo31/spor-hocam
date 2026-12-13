@@ -1,21 +1,31 @@
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import { MACROS, energyCheck, nutrientValues, plausibleProfile, quantity, scaleNutrition } from '../public/nutrition.js';
+import { MACROS, NUTRIENTS, energyCheck, nutrientAmount, nutrientValues, plausibleProfile, quantity, scaleNutrition } from '../public/nutrition.js';
 
 const readJson = name => JSON.parse(readFileSync(new URL('../localdata/' + name, import.meta.url), 'utf8'));
 const seen = new Set(), descriptions = new Map();
-const bundled = {rows:0, duplicateIds:0, repeatedDescriptions:0, invalidMacros:0, energyFlags:0};
+const updates = readJson('usda-nutrient-updates.json');
+const bundled = {rows:0, duplicateIds:0, repeatedDescriptions:0, invalidMacros:0, energyFlags:0, sourceUpdates:Object.keys(updates).length};
+const coverage = Object.fromEntries(NUTRIENTS.map(key=>[key,{reported:0,zero:0,trace:0}]));
 for (const food of [...readJson('foods.json').foods, ...readJson('verified-foods.json')]) {
-  const label = food.d || food.name, values = food.p || food.per100;
+  const update = updates[food.id];
+  const label = food.d || food.name, values = {...(food.p || food.per100), ...update?.values};
+  for (const key of update?.omit || []) delete values[key];
   bundled.rows++;
   if (seen.has(food.id)) bundled.duplicateIds++;
   seen.add(food.id);
   descriptions.set(label, (descriptions.get(label) || 0) + 1);
-  if (!plausibleProfile(values)) bundled.invalidMacros++;
+  if (!plausibleProfile(values,food.trace)) bundled.invalidMacros++;
   if (energyCheck(values)?.flagged) bundled.energyFlags++;
+  for (const [key,count] of Object.entries(coverage)) {
+    const value=nutrientAmount(values[key]);
+    if(value!==undefined)count.reported++;
+    if(value===0)count.zero++;
+    if(food.trace?.includes(key))count.trace++;
+  }
 }
 bundled.repeatedDescriptions = [...descriptions.values()].filter(n => n > 1).length;
-const report = {bundled};
+const report = {bundled,coverage};
 
 if (process.argv[2]) {
   const db = new DatabaseSync(process.argv[2], {readOnly:true});
@@ -25,7 +35,7 @@ if (process.argv[2]) {
       for (const row of db.prepare('SELECT data FROM food_profiles').iterate()) {
         const food = JSON.parse(String(row.data));
         profiles.rows++;
-        if (!plausibleProfile(food.per100)) profiles.invalidMacros++;
+        if (!plausibleProfile(food.per100,food.trace)) profiles.invalidMacros++;
         if (energyCheck(food.per100)?.flagged) profiles.energyFlags++;
       }
     }

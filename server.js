@@ -1622,7 +1622,7 @@ async function handleApi(req, res, url) {
     const limit = Math.max(1, Math.min(50, Math.floor(Number(url.searchParams.get('limit')) || 20)));
     const standard = qs.trim().length >= 2 ? localFoods.searchProfiles(qs).slice(0, limit).map(p => {
       const profile = foodProfiles.remember(p);
-      return profile && {id:profile.id, name:profile.name, src:'reference', per100:profile.per100, profile};
+      return profile && {id:profile.id, name:p.displayName || profile.name, src:'reference', per100:profile.per100, profile};
     }).filter(Boolean) : [];
     let items = [];
     try {

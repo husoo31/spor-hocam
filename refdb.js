@@ -8,16 +8,16 @@ const MONTH = 30 * 864e5;
 /* ------------------------------------------------------------------ birimler */
 const TO_G = { G: 1, MG: 1e-3, UG: 1e-6, MCG: 1e-6, 'µG': 1e-6 };
 const KEY_UNIT = {
-  kcal: 'kcal', protein: 'g', carbs: 'g', fat: 'g', sat: 'g', mono: 'g', poly: 'g', omega3: 'g', sugar: 'g', fiber: 'g', alcohol: 'g',
+  kcal: 'kcal', protein: 'g', carbs: 'g', fat: 'g', sat: 'g', mono: 'g', poly: 'g', omega3: 'g', omega6: 'g', ala: 'g', la: 'g', sugar: 'g', fiber: 'g', alcohol: 'g',
   chol: 'mg', sodium: 'mg', potassium: 'mg', calcium: 'mg', phosphorus: 'mg', iron: 'mg', magnesium: 'mg', zinc: 'mg', copper: 'mg',
-  manganese: 'mg', selenium: 'mcg', iodine: 'mcg', chromium: 'mcg', molybdenum: 'mcg',
-  vitA: 'mcg', vitC: 'mg', vitD: 'mcg', vitE: 'mg', vitK: 'mcg', b1: 'mg', b2: 'mg', b3: 'mg', b5: 'mg', b6: 'mg', b7: 'mcg', b12: 'mcg', folate: 'mcg', choline: 'mg',
+  manganese: 'mg', selenium: 'mcg', iodine: 'mcg', chromium: 'mcg', molybdenum: 'mcg', chloride: 'mg', fluoride: 'mg',
+  vitA: 'mcg', retinol: 'mcg', vitC: 'mg', vitD: 'mcg', vitE: 'mg', vitK: 'mcg', b1: 'mg', b2: 'mg', b3: 'mg', niacinEquivalent: 'mg', addedNiacin: 'mg', b5: 'mg', b6: 'mg', b7: 'mcg', b12: 'mcg', folate: 'mcg', folicAcid: 'mcg', choline: 'mg',
 };
 const GRAMS_PER = { g: 1, mg: 1e-3, mcg: 1e-6 };
 function convert(value, fromUnit, key) {
   const to = KEY_UNIT[key];
   if (to === 'kcal') return /^kcal$/i.test(fromUnit) ? value : null;
-  const f = TO_G[String(fromUnit || '').toUpperCase()];
+  const f = TO_G[String(fromUnit || '').trim().toUpperCase().replace(/Μ/g, 'U')];
   if (f === undefined) return null;
   return value * f / GRAMS_PER[to];
 }
@@ -34,16 +34,15 @@ const USDA_NAMES = [
   ['chol', /^cholesterol/i],
   ['sodium', /^sodium/i], ['potassium', /^potassium/i], ['calcium', /^calcium/i], ['phosphorus', /^phosphorus/i], ['iron', /^iron/i],
   ['magnesium', /^magnesium/i], ['zinc', /^zinc/i], ['copper', /^copper/i], ['manganese', /^manganese/i], ['selenium', /^selenium/i],
-  ['iodine', /^iodine/i], ['chromium', /^chromium/i], ['molybdenum', /^molybdenum/i],
-  ['vitC', /^vitamin c/i], ['vitA', /^vitamin a, rae/i], ['vitD', /^vitamin d \(d2 \+ d3\)$/i], ['vitE', /^vitamin e \(alpha-tocopherol\)/i],
-  ['vitK', /^vitamin k \(phylloquinone\)/i], ['b1', /^thiamin/i], ['b2', /^riboflavin/i], ['b3', /^niacin/i], ['b5', /^pantothenic acid/i],
-  ['b6', /^vitamin b-6/i], ['b7', /^biotin/i], ['b12', /^vitamin b-12$/i], ['folate', /^folate, dfe/i], ['choline', /^choline, total/i],
+  ['iodine', /^iodine/i], ['chromium', /^chromium/i], ['molybdenum', /^molybdenum/i], ['chloride', /^chloride\b/i], ['fluoride', /^fluoride(?:, f)?$/i],
+  ['vitC', /^vitamin c/i], ['vitA', /^vitamin a, rae/i], ['retinol', /^retinol$/i], ['vitD', /^vitamin d \(d2 \+ d3\)$/i], ['vitE', /^vitamin e \(alpha-tocopherol\)/i],
+  ['vitK', /^vitamin k \(phylloquinone\)/i], ['b1', /^thiamin/i], ['b2', /^riboflavin/i], ['b3', /^niacin$/i], ['niacinEquivalent', /^niacin equivalent\b/i], ['addedNiacin', /^niacin, added$/i], ['b5', /^pantothenic acid/i],
+  ['b6', /^vitamin b-6/i], ['b7', /^biotin/i], ['b12', /^vitamin b-12$/i], ['folate', /^folate, dfe/i], ['folicAcid', /^folic acid$/i], ['choline', /^choline, total/i],
 ];
-const USDA_OMEGA3 = [/^18:3 n-3/i, /^20:5 n-3/i, /^22:6 n-3/i, /^22:5 n-3/i, /^fatty acids, total n-3/i];
 
 export function mapUsdaNutrients(list) {
-  const per100 = {};
-  let omega = 0, omegaTotal = null, kcalRank = 99, energyKj;
+  const per100 = {}, fattyAcids = {3: new Map(), 6: new Map()};
+  let kcalRank = 99, energyKj, tryptophan;
   for (const n of list || []) {
     const name = String(n.nutrientName || (n.nutrient && n.nutrient.name) || '');
     const unit = n.unitName || (n.nutrient && n.nutrient.unitName) || '';
@@ -57,8 +56,19 @@ export function mapUsdaNutrients(list) {
       } else if (/^kj$/i.test(unit) && (+id === 1062 || energyKj === undefined)) energyKj = val;
       continue;
     }
-    if (USDA_OMEGA3[4].test(name)) { omegaTotal = convert(val, unit, 'omega3'); continue; }
-    if (USDA_OMEGA3.slice(0, 4).some(re => re.test(name))) { const g = convert(val, unit, 'omega3'); if (g !== null) omega += g; continue; }
+    if (/^tryptophan$/i.test(name)) tryptophan = convert(val, unit, 'protein');
+    const totalFamily = /^fatty acids, total n-([36])/i.exec(name);
+    const acid = /^(?:PUFA )?(\d+:\d+) n-([36])\b/i.exec(name);
+    if (totalFamily || acid) {
+      const family = totalFamily?.[1] || acid[2];
+      const key = `omega${family}`;
+      const grams = convert(val, unit, key);
+      if (grams !== null) {
+        if (totalFamily) per100[key] = grams;
+        else fattyAcids[family].set(acid[1], grams);
+      }
+      continue;
+    }
     for (const [key, re] of USDA_NAMES) {
       if (re.test(name)) {
         if (per100[key] !== undefined && key !== 'carbs') break;
@@ -68,24 +78,36 @@ export function mapUsdaNutrients(list) {
       }
     }
   }
-  const om = omegaTotal !== null ? omegaTotal : omega;
-  if (om > 0) per100.omega3 = om;
+  const partial = [];
+  for (const [family, acids] of Object.entries(fattyAcids)) {
+    const key = `omega${family}`;
+    if (per100[key] === undefined && acids.size) {
+      const known = [...acids.values()].reduce((sum, grams) => sum + grams, 0);
+      if (known > 0 || per100.poly === 0) {
+        per100[key] = known;
+        if (per100.poly !== 0) partial.push(key);
+      }
+    }
+  }
+  if (fattyAcids[3].has('18:3')) per100.ala = fattyAcids[3].get('18:3');
+  if (fattyAcids[6].has('18:2')) per100.la = fattyAcids[6].get('18:2');
+  if (per100.niacinEquivalent === undefined && per100.b3 !== undefined && typeof tryptophan === 'number') per100.niacinEquivalent = per100.b3 + tryptophan * 1000 / 60;
   if (per100.kcal === undefined && energyKj !== undefined) per100.kcal = energyKj / 4.184;
   // Enerji yoksa makrolardan Atwater ile türet (işaretlenir)
   let kcalDerived = false;
   if (per100.kcal === undefined && per100.protein !== undefined && per100.fat !== undefined && per100.carbs !== undefined) {
     per100.kcal = 4 * per100.protein + 4 * per100.carbs + 9 * per100.fat + 7 * (per100.alcohol || 0); kcalDerived = true;
   }
-  return { per100, kcalDerived };
+  return { per100, kcalDerived, partial };
 }
 
 /* ------------------------------------------------------------------ Open Food Facts eşleme */
 const OFF_FIELDS = {
   protein: 'proteins', carbs: 'carbohydrates', fat: 'fat', sat: 'saturated-fat', mono: 'monounsaturated-fat', poly: 'polyunsaturated-fat',
-  omega3: 'omega-3-fat', sugar: 'sugars', fiber: 'fiber', chol: 'cholesterol', sodium: 'sodium', potassium: 'potassium', calcium: 'calcium',
+  omega3: 'omega-3-fat', omega6: 'omega-6-fat', sugar: 'sugars', fiber: 'fiber', chol: 'cholesterol', sodium: 'sodium', potassium: 'potassium', calcium: 'calcium',
   phosphorus: 'phosphorus', iron: 'iron', magnesium: 'magnesium', zinc: 'zinc', copper: 'copper', manganese: 'manganese', selenium: 'selenium',
-  iodine: 'iodine', chromium: 'chromium', molybdenum: 'molybdenum', vitC: 'vitamin-c', vitD: 'vitamin-d', vitE: 'vitamin-e', vitK: 'vitamin-k',
-  b1: 'vitamin-b1', b2: 'vitamin-b2', b3: 'vitamin-pp', b5: 'pantothenic-acid', b6: 'vitamin-b6', b7: 'biotin', b12: 'vitamin-b12', folate: 'vitamin-b9', choline: 'choline',
+  iodine: 'iodine', chloride: 'chloride', fluoride: 'fluoride', chromium: 'chromium', molybdenum: 'molybdenum', vitC: 'vitamin-c', vitD: 'vitamin-d', vitE: 'vitamin-e', vitK: 'vitamin-k',
+  b1: 'vitamin-b1', b2: 'vitamin-b2', b3: 'vitamin-pp', b5: 'pantothenic-acid', b6: 'vitamin-b6', b7: 'biotin', b12: 'vitamin-b12', choline: 'choline',
 }; // vitamin A bilinçli olarak yok: Open Food Facts'te birimi (IU/RAE) karışık
 export function mapOffNutriments(nu) {
   const per100 = {};
@@ -151,13 +173,13 @@ export function createRefDb({ env, cache }) {
     if (!usdaKey()) return [];
     const q = String(query).trim().toLowerCase().slice(0, 120);
     if (!q) return [];
-    return cached('usda:' + q, MONTH, async () => {
+    return cached('usda:v2:' + q, MONTH, async () => {
       const run = async strict => {
         const url = `${USDA_BASE}/foods/search?api_key=${encodeURIComponent(usdaKey())}&query=${encodeURIComponent(q)}&dataType=Foundation,SR%20Legacy&pageSize=12${strict ? '&requireAllWords=true' : ''}`;
         const j = await getJson(url, { Accept: 'application/json' });
         return (j.foods || []).map(f => {
-          const { per100, kcalDerived } = mapUsdaNutrients(f.foodNutrients);
-          return { source: 'usda', id: String(f.fdcId), name: String(f.description || ''), type: f.dataType, per100, kcalDerived };
+          const { per100, kcalDerived, partial } = mapUsdaNutrients(f.foodNutrients);
+          return { source: 'usda', id: String(f.fdcId), name: String(f.description || ''), type: f.dataType, per100, kcalDerived, partial };
         }).filter(c => hasCore(c.per100) >= 3 && plausibleMacros(c.per100));
       };
       let out = await run(true);
@@ -186,24 +208,24 @@ export function createRefDb({ env, cache }) {
     return prod;
   }
   async function offBarcodeExact(c) {
-    const hit = cache.get('off:bc:' + c, 30 * MONTH);
+    const hit = cache.get('off:v2:bc:' + c, 30 * MONTH);
     if (hit !== undefined) return hit;
     await gate('product');
     let j;
     try { j = await getJson(`${OFF_BASE}/api/v2/product/${c}.json?fields=${OFF_FIELDLIST}`, { 'User-Agent': UA, Accept: 'application/json' }); }
     catch (e) {
-      if (e.status === 404) { cache.put('off:bc:' + c, null); return null; }
+      if (e.status === 404) { cache.put('off:v2:bc:' + c, null); return null; }
       throw e;
     }
-    if (!j || j.status === 0 || !j.product) { cache.put('off:bc:' + c, null); return null; }
+    if (!j || j.status === 0 || !j.product) { cache.put('off:v2:bc:' + c, null); return null; }
     const prod = offProduct({ ...j.product, code: j.product.code || c });
-    cache.put('off:bc:' + c, prod);
+    cache.put('off:v2:bc:' + c, prod);
     return prod;
   }
   async function offCandidates(query) {
     const q = String(query).trim().toLowerCase().slice(0, 100);
     if (!q) return [];
-    return cached('off:q:' + q, MONTH, async () => {
+    return cached('off:v2:q:' + q, MONTH, async () => {
       const mk = tr => `${OFF_BASE}/cgi/search.pl?search_terms=${encodeURIComponent(q)}&search_simple=1&action=process&json=1&page_size=10&fields=${OFF_FIELDLIST}` +
         (tr ? '&tagtype_0=countries&tag_contains_0=contains&tag_0=turkey' : '');
       const run = async tr => {

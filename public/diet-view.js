@@ -1,4 +1,4 @@
-import { MACROS, portionNutrition, quantity, sumNutrition } from './nutrition.js';
+import { MACROS, nutritionCoverage, portionNutrition, quantity } from './nutrition.js';
 
 const DAYS = ['Pzt','Sal','Çar','Per','Cum','Cmt','Paz'];
 const TRAINING_OPTIONS = [['0','Spor yapmıyorum'], ...DAYS.map((_,i)=>[String(i+1),`${i+1} gün`])];
@@ -120,7 +120,16 @@ function weightChart(title, rows, color, esc) {
     </svg><p class="small mut">${fmt(rows[0].weight)} kg → ${fmt(rows.at(-1).weight)} kg</p></div>`;
 }
 
-const nutritionLine = n => `${fmt(n.kcal)} kcal · P ${fmt(n.protein)} g · K ${fmt(n.carbs)} g · Y ${fmt(n.fat)} g`;
+const nutritionLine = (n,details) => {
+  const amount=key=>n[key]==null&&details?.[key]?.trace?'eser':`${fmt(n[key])}${details?.[key]?.partial?' (kısmi)':''}`;
+  return `${amount('kcal')} kcal · P ${amount('protein')} g · K ${amount('carbs')} g · Y ${amount('fat')} g`;
+};
+const amounts = details => Object.fromEntries(MACROS.map(key=>[key,details[key].amount]));
+function dietMealLine(items){
+  const rows=items.map(item=>({...item.nutrition,nutritionTrace:item.nutritionTrace,nutritionPartial:item.nutritionPartial}));
+  const details=nutritionCoverage(rows,MACROS);
+  return nutritionLine(amounts(details),details);
+}
 
 export function dietFoodPreview(food) {
   const grams = quantity(food.grams);
@@ -129,7 +138,7 @@ export function dietFoodPreview(food) {
 
 function foodJournal(state, esc) {
   const {checkDate,currentDay} = state.snapshot;
-  const {entries,intake,kcal} = currentDay;
+  const {entries,intake,intakeDetails,kcal} = currentDay;
   const pending = state.loading || state.busy ? 'disabled' : '';
   const draft = state.foodDraft;
   const meals = new Map();
@@ -138,7 +147,7 @@ function foodJournal(state, esc) {
     meals.get(entry.meal).push(entry);
   }
   const rows = [...meals].map(([name,items])=>`<section class="diet-meal"><h4>${esc(name||'Öğün adı girilmemiş')}</h4>
-    ${name&&items.length>1?`<p class="small num">${nutritionLine(sumNutrition(items.map(item=>item.nutrition),MACROS))}</p>`:''}
+    ${name&&items.length>1?`<p class="small num">${dietMealLine(items)}</p>`:''}
     ${items.map(item=>`<div class="meal">
       <div class="grow"><b>${esc(item.name)}</b><div class="small mut">${fmt(item.g)} g · ${nutritionLine(item.nutrition)}</div></div>
       <button type="button" class="btn alt sm" data-a="dietfoodedit" data-id="${esc(item.id)}" ${pending}>Düzenle</button>
@@ -147,6 +156,7 @@ function foodJournal(state, esc) {
   return `<section class="card"><h3>Yediklerim</h3>
     <label class="diet-date">Kayıt tarihi<input type="date" data-i="dietcheckdate" value="${esc(checkDate)}" min="${esc(state.snapshot.firstDay)}" max="${esc(state.snapshot.today)}"></label>
     ${intake?macroCards(intake):'<p class="mut small">Bu gün için besin kaydı yok.</p>'}
+    ${intakeDetails&&MACROS.some(key=>intakeDetails[key].partial||intakeDetails[key].trace)?`<p class="note">Bilinen miktarlar · ${nutritionLine(amounts(intakeDetails),intakeDetails)}</p>`:''}
     ${entries.length&&kcal!=null?'<p class="note">Günlük toplam yalnızca aşağıdaki besinleri kullanır. Elle girilen veya kopyalanan toplam eklenmez.</p>':''}
     ${rows}
     <form data-f="dietsearch" class="diet-search">

@@ -1,5 +1,5 @@
 export const MACROS = ['kcal', 'protein', 'carbs', 'fat'];
-export const NUTRIENTS = [...MACROS, 'sat', 'mono', 'poly', 'omega3', 'sugar', 'fiber', 'chol', 'sodium', 'potassium', 'calcium', 'phosphorus', 'iron', 'magnesium', 'zinc', 'copper', 'manganese', 'selenium', 'iodine', 'chromium', 'molybdenum', 'vitA', 'vitC', 'vitD', 'vitE', 'vitK', 'b1', 'b2', 'b3', 'b5', 'b6', 'b7', 'b12', 'folate', 'choline', 'alcohol'];
+export const NUTRIENTS = [...MACROS, 'sat', 'mono', 'poly', 'omega3', 'omega6', 'ala', 'la', 'sugar', 'fiber', 'chol', 'sodium', 'potassium', 'calcium', 'phosphorus', 'iron', 'magnesium', 'zinc', 'copper', 'manganese', 'selenium', 'iodine', 'chromium', 'molybdenum', 'chloride', 'fluoride', 'vitA', 'retinol', 'vitC', 'vitD', 'vitE', 'syntheticVitE', 'vitK', 'b1', 'b2', 'b3', 'niacinEquivalent', 'addedNiacin', 'b5', 'b6', 'b7', 'b12', 'folate', 'folicAcid', 'choline', 'alcohol'];
 
 export function quantity(value) {
   if (typeof value === 'number') return value > 0 && value <= 5000 ? value : null;
@@ -24,7 +24,7 @@ export function nutrientValues(values) {
 }
 
 export function scaleNutrition(values, factor) {
-  return Object.fromEntries(Object.entries(values).map(([key, value]) => [key, value * factor]));
+  return Object.fromEntries(Object.entries(nutrientValues(values)).map(([key, value]) => [key, value * factor]));
 }
 
 export const portionNutrition = (per100, grams) => scaleNutrition(per100, grams / 100);
@@ -39,10 +39,26 @@ export function sumNutrition(rows, keys = NUTRIENTS) {
   return total;
 }
 
+export function nutritionCoverage(rows, keys = NUTRIENTS) {
+  return Object.fromEntries(keys.map(key => {
+    const values = rows.map(row => nutrientAmount(row?.[key])).filter(value => value !== undefined);
+    return [key, {amount: values.length ? values.reduce((sum, value) => sum + value, 0) : null,
+      partial: values.length > 0 && (values.length < rows.length || rows.some(row => row?.nutritionPartial?.includes(key))),
+      trace: rows.some(row => row?.nutritionTrace?.includes(key))}];
+  }));
+}
+
+export function nutritionEvidence(basis, foodId) {
+  if (foodId) return /^(off|menu|manufacturer):/.test(foodId) ? 'label' : 'reference';
+  if (basis === 'etiket' || basis === 'etiket okuma') return 'label';
+  if (['manuel', 'kullanıcı', 'kullanıcı girdisi', 'elle'].includes(basis)) return 'manual';
+  return ['fotoğraf', 'tahmin', 'veri tabanı'].includes(basis) ? 'estimate' : 'unknown';
+}
+
 export function supplementNutrition(supplements) {
   return Object.values(supplements || {}).flatMap(entry => {
     const doses = nutrientAmount(entry?.c);
-    return doses ? [scaleNutrition(nutrientValues(entry.n), doses)] : [];
+    return doses ? [scaleNutrition(entry.n, doses)] : [];
   });
 }
 
@@ -64,9 +80,9 @@ export function calorieBalance(intake, burn, goals, separate) {
   };
 }
 
-export function plausibleProfile(per100) {
-  return MACROS.every(key => Number.isFinite(per100[key]) && per100[key] >= 0)
-    && per100.kcal <= 905 && per100.protein + per100.carbs + per100.fat <= 105;
+export function plausibleProfile(per100, trace = []) {
+  return MACROS.every(key => (Number.isFinite(per100[key]) && per100[key] >= 0) || (key !== 'kcal' && trace.includes(key)))
+    && per100.kcal <= 905 && (per100.protein ?? 0) + (per100.carbs ?? 0) + (per100.fat ?? 0) <= 105;
 }
 
 export function energyCheck(per100) {

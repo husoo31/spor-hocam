@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { calculateDiet, dayAfter, dateMs, dietDeadline, dietInputs, DietError, reviewDiet, weekday } from './diet-engine.js';
-import { MACROS, nutrientValues, portionNutrition, quantity, sumNutrition, supplementNutrition } from './public/nutrition.js';
+import { MACROS, nutrientValues, nutritionCoverage, nutritionEvidence, portionNutrition, quantity, sumNutrition, supplementNutrition } from './public/nutrition.js';
 
 const DIET_NUTRIENTS = [...MACROS, 'fiber'];
 
@@ -32,11 +32,8 @@ const foodNutrition = food => portionNutrition(food.per100, food.g);
 
 function dietTotals(rows) {
   if (!rows.length) return null;
-  const totals = sumNutrition(rows, DIET_NUTRIENTS);
-  for (const key of DIET_NUTRIENTS) {
-    if (rows.some(row => !Number.isFinite(row[key]))) totals[key] = null;
-  }
-  return totals;
+  return Object.fromEntries(Object.entries(nutritionCoverage(rows, DIET_NUTRIENTS)).map(([key, row])=>
+    [key, row.partial ? null : row.amount]));
 }
 
 function checkinNumber(input, low, high, name, integer = false) {
@@ -179,8 +176,10 @@ export function createDietStore(db, profiles, readHealth, today) {
       ? options.checkDate : now;
     const {weight, steps, kcal, trained, performance, lift, foods, trackedNutrition} = readCheckin(user, checkDate);
     const entries = foods.map(food => ({...food, nutrition:foodNutrition(food)}));
-    const intake = entries.length ? dietTotals(entries.map(entry => entry.nutrition)) : (kcal == null ? null : {...trackedNutrition,kcal});
-    const currentDay = {weight,steps,kcal,trained,performance,hasSets:Boolean(lift),entries,intake};
+    const entryRows = entries.map(entry => ({...entry.nutrition,nutritionTrace:entry.nutritionTrace,nutritionPartial:entry.nutritionPartial}));
+    const intake = entries.length ? dietTotals(entryRows) : (kcal == null ? null : {...trackedNutrition,kcal});
+    const intakeDetails = entries.length ? nutritionCoverage(entryRows) : null;
+    const currentDay = {weight,steps,kcal,trained,performance,hasSets:Boolean(lift),entries,intake,intakeDetails};
     if (!plan) return {today:now,plan:null,defaults:defaults(user,now),firstDay,checkDate,currentDay,history:[],selected:null,more:false};
     const daily = dailyData(user, firstDay, now, plan);
     const weights = Object.keys(daily).sort().flatMap(date => daily[date].weight ? [{date,weight:daily[date].weight}] : []);
@@ -273,8 +272,8 @@ export function createDietStore(db, profiles, readHealth, today) {
       if (record.foods.length >= 80) throw new DietError('Bir güne en fazla 80 besin kaydedilebilir.');
       const profile = typeof body.foodId === 'string' && body.foodId.length <= 160 && profiles.get(body.foodId);
       if (!profile) throw new DietError('Aramadan bir besin seç.');
-      const {id:foodId, name, source, per100} = profile;
-      record.foods.push({id:randomUUID(),foodId,name,source,per100,g,meal});
+      const {id:foodId, name, source, per100, trace, partial} = profile;
+      record.foods.push({id:randomUUID(),foodId,name,source,per100,g,meal,nutritionTrace:trace,nutritionPartial:partial,nutritionEvidence:nutritionEvidence(source,foodId)});
       return record;
     });
   }

@@ -123,14 +123,14 @@ try {
   ok((await call('POST', '/api/lookup', { items: [] })).s === 401, 'oturumsuz arama reddedildi');
   await call('POST', '/api/register', { username: 'Ali', password: 'sifre12345', invite: 'k', consent: true });
   let r = await call('POST', '/api/lookup', { items: [
-    { ix: 0, name: 'Izgara tavuk göğsü', search: 'chicken breast cooked roasted', ai: { kcal: 160, protein: 30, carbs: 0, fat: 4 } },
+    { ix: 0, name: 'Fırın tavuk göğsü, derili', search: 'chicken breast cooked roasted', ai: { kcal: 160, protein: 30, carbs: 0, fat: 4 } },
     { ix: 1, name: 'Baklava', search: 'cake', ai: { kcal: 90, protein: 5, carbs: 15, fat: 1 } },
     { ix: 2, name: 'Menemen', search: null, ai: { kcal: 110, protein: 6, carbs: 5, fat: 8 } },
     { ix: 3, name: 'Ülker Çikolatalı Gofret', brand: 'Ülker Çikolatalı Gofret', ai: { kcal: 500, protein: 6, carbs: 60, fat: 27 } },
     { ix: 4, name: 'X', barcode: '8690000000017' },
   ] });
   const R = r.j.results;
-  ok(r.s === 200 && R[0].ref.id === '101' && !R[0].ref.accepted && R[0].ref.profile.id === 'usda:101:fdc' && R[0].ref.per100.sodium === 74, 'lookup: pişmiş tavuk USDA adayı, otomatik onaylanmıyor');
+  ok(r.s === 200 && R[0].ref.id === '101' && !R[0].ref.accepted && R[0].ref.profile.id === 'usda:101:fdc-v2' && R[0].ref.per100.sodium === 74, 'lookup: pişmiş tavuk USDA adayı, otomatik onaylanmıyor');
   ok(R[0].ref.per100.vitD === 0.1 && R[0].ref.per100.b12 === 0.34, 'lookup: mikro besinler USDA\'dan geldi');
   ok(R[1].ref && R[1].ref.accepted === false && R[1].ref.id === '200', 'lookup: uyuşmayan USDA adayı öneri olarak döndü, kabul edilmedi');
   ok(R[2].ref === null, 'lookup: aramasız (Türk yemeği) kalem atlandı');
@@ -140,7 +140,7 @@ try {
   r = await call('POST', '/api/lookup', { items: [{ ix: 0, name: 'tavuk', search: 'chicken breast cooked roasted', ai: { kcal: 165, protein: 31, carbs: 0, fat: 3.6 } }] });
   ok(r.j.results[0].ref.accepted && /^usda:/.test(r.j.results[0].ref.id) && hits.usda === before.usda, 'bilinen yerel kayıt USDA sorgusuna ihtiyaç duymadı');
   r = await call('POST', '/api/lookup', { items: [{ ix: 0, name: 'tavuk', search: 'chicken breast cooked roasted', ai: { kcal: 120, protein: 22, carbs: 0, fat: 2.6 } }] });
-  ok(r.j.results[0].ref.id === 'usda:171477:sr2018' && r.j.results[0].ref.accepted && hits.usda === before.usda, 'bilinen yerel kayıt değişken tahmine göre değiştirilmedi');
+  ok(r.j.results[0].ref.id === 'usda:171477:sr2018-v2' && r.j.results[0].ref.accepted && hits.usda === before.usda, 'bilinen yerel kayıt değişken tahmine göre değiştirilmedi');
 
   r = await call('GET', '/api/barcode/8690000000017');
   ok(r.s === 200 && r.j.product.name === 'Çikolatalı Gofret' && r.j.product.brand === 'Ülker' && r.j.product.servingG === 36 && r.j.product.per100.kcal === 520, 'barkod: ürün adı, marka, porsiyon (36 g) ve değerler');

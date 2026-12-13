@@ -8,7 +8,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { createLocalFoods } from '../localfoods.js';
 import { createFoodProfiles } from '../foodprofiles.js';
-import { MACROS, calorieBalance, carbsForEnergy, energyCheck, portionNutrition, sumNutrition, supplementNutrition, usesSeparateActivity } from '../public/nutrition.js';
+import { MACROS, calorieBalance, carbsForEnergy, energyCheck, nutritionCoverage, portionNutrition, roundNutrition, sumNutrition, supplementNutrition, usesSeparateActivity } from '../public/nutrition.js';
+import { intakeReferences, intakeUpperLimits } from '../public/nutrition-reference.js';
+import { mapOffNutriments, mapUsdaNutrients } from '../refdb.js';
 
 const root = new URL('../', import.meta.url);
 const lookup = createLocalFoods({file:new URL('../localdata/foods.json', import.meta.url).pathname});
@@ -78,6 +80,129 @@ test('barkod aynı kimliği kullanır, farklı ürün karışmaz ve kaynağın y
     assert.equal(profiles.barcodeProfile({...product,id:'036000291455',per100:{kcal:120,protein:4,fat:4}}),null);
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM food_profiles').get().n,2);
   } finally {db.close()}
+});
+
+test('yumurtada kolesterol porsiyona ve yumurta türüne göre hesaplanır', () => {
+  const {items, unmatched} = lookup.estimate('1 yumurta, 2 haşlanmış yumurta, 3 yumurta, 100 g çiğ yumurta, 1 yumurta akı, 100 g yumurta beyazı, 1 yumurta sarısı', {strict:true});
+  assert.deepEqual(unmatched, []);
+  assert.deepEqual(items.map(({profile, g, per100}) => [profile.id, g, portionNutrition(per100, g).chol]), [
+    ['usda:173424:sr2018-v2', 50, 186.5],
+    ['usda:173424:sr2018-v2', 100, 373],
+    ['usda:173424:sr2018-v2', 150, 559.5],
+    ['usda:171287:sr2018-v2', 100, 372],
+    ['usda:172183:sr2018-v2', 33, 0],
+    ['usda:172183:sr2018-v2', 100, 0],
+    ['usda:172184:sr2018-v2', 17, 1085 * (17 / 100)],
+  ]);
+  for (const strict of [true, false]) {
+    assert.equal(lookup.estimate('100 g pişmiş yumurta akı', {strict}).items.length, 0);
+  }
+});
+
+const foodRows = items => items.map(({per100,g,profile})=>({...portionNutrition(per100,g),nutritionTrace:profile.trace,nutritionPartial:profile.partial}));
+const read = input => lookup.estimate(input,{strict:true});
+const compared = [...MACROS,'chol','iron','vitD','choline'];
+
+test('USDA ve CoFID porsiyonları, birleşik öğünler ve ölçüler', () => {
+  const cases = [
+    ['3 yumurta beyazı',[99],[51.48,10.791,.7227,.1683,0,.0792,0,1.089]],
+    ['3 yumurta sarısı',[51],[164.22,8.0886,1.8309,13.5354,553.35,1.3923,2.754,418.302]],
+    ['3 sarı + 2 beyaz',[51,66],[198.54,15.2826,2.3127,13.6476,553.35,1.4451,2.754,419.028]],
+    ['3 tam yumurta + 2 beyaz',[150,66],[266.82,27.45,1.68,15.915,559.5,1.818,3.3,440.7]],
+    ['Haşlanmış yumurta (3 sarı + 2 beyaz)',[51,66],[217.92,17.097,null,16.626,599.25,3.2001,6.426,null]],
+    ['180 g tam haşlanmış yumurta',[180],[279,22.644,2.016,19.098,671.4,2.142,3.96,528.84]],
+    ['90 g yumurta akı',[90],[46.8,9.81,.657,.153,0,.072,0,.99]],
+    ['535 g çiğ tavuk göğsü',[535],[642,120.375,0,14.017,390.55,1.9795,0,439.235]],
+    ['570 g çiğ tavuk göğsü',[570],[684,128.25,0,14.934,416.1,2.109,0,467.97]],
+    ['1000 g çiğ patates',[1000],[770,20.5,174.9,.9,0,8.1,0,121]],
+    ['30 g zeytinyağı',[30],[265.2,0,0,30,0,.168,0,.09]],
+  ];
+  for (const [input,grams,expected] of cases) {
+    const {items,remaining,issues}=read(input);
+    assert.deepEqual([...remaining,...issues],[],input);
+    assert.deepEqual(items.map(item=>item.g),grams,input);
+    const totals=nutritionCoverage(foodRows(items),compared);
+    assert.deepEqual(compared.map(key=>totals[key].amount===null?null:roundNutrition(totals[key].amount,5)),expected,input);
+  }
+  const combined=read('Haşlanmış yumurta (3 sarı + 2 beyaz), 535 g çiğ tavuk göğsü ve 30 g zeytinyağı');
+  const totals=nutritionCoverage(foodRows(combined.items));
+  assert.equal(roundNutrition(totals.kcal.amount,2),1125.12);
+  assert.equal(roundNutrition(totals.chol.amount,2),989.8);
+  assert.equal(totals.chol.partial,false);
+  assert.deepEqual(totals.chromium,{amount:null,partial:false,trace:false});
+  assert.deepEqual(totals.molybdenum,{amount:null,partial:false,trace:false});
+  assert.equal(totals.choline.partial,true);
+  assert.deepEqual(totals.carbs,{amount:0,partial:true,trace:true});
+  assert.equal(roundNutrition(totals.omega6.amount,4),4.1893);
+  const item=read('3 yumurta (180 g)').items[0];
+  assert.equal(item.g,180);
+  assert.match(item.note,/3 adet yerine.*180 g/);
+  assert.equal(read('180 g 3 yumurta').items[0].g,180);
+  assert.ok(read('180–200 g yumurta').issues.length);
+  assert.ok(read('180 g yumurta 200 g').issues.length);
+  assert.ok(read('Haşlanmış yumurta (3 sarı + 2 beyaz) 180 g').issues.length);
+  assert.equal(read('100 g haşlanmış yumurta (40 g sarı + 60 g beyaz)').items.length,2);
+  assert.deepEqual(read('Haşlanmış yumurta (3 yumurta sarısı + 2 yumurta beyazı)').items.map(x=>x.g),[51,66]);
+  assert.deepEqual(read('Haslanmis yumurta (3 sari + 2 beyaz)').items.map(x=>x.profile.id),['cofid:12-942:2021','cofid:12-941:2021']);
+  assert.equal(read('1 dilim ekmek, 1 yemek kaşığı zeytinyağı, 1 porsiyon ızgara tavuk').items.map(item=>item.g).join(','),'28,13.5,150');
+  assert.equal(read('1 paket çiğ patates').items.length,0);
+  assert.ok(read('200 g pişmiş orta yağlı kıyma').items.length);
+  assert.notEqual(read('100 g çiğ patates').items[0].profile.id,read('100 g haşlanmış patates').items[0].profile.id);
+});
+
+test('ürünü belirsiz peynirlerde gramaj korunur ve etiket istenir',()=>{
+  for (const [input,grams] of [['40 g yarım yağlı kaşar',40],['90 g köy peyniri',90]]) {
+    for (const strict of [true,false]) {
+      const result=lookup.estimate(input,{strict});
+      assert.equal(result.items.length,0);
+      assert.equal(result.remaining[0].needsLabel,true);
+      assert.equal(result.remaining[0].g,grams);
+    }
+  }
+});
+
+test('g, mg ve µg birimlerini normalleştirir ve bildirilmeyen değeri korur',()=>{
+  const nutrient=(nutrientName,unitName,value)=>({nutrientName,unitName,value});
+  const m=mapUsdaNutrients([
+    nutrient('Cholesterol','G',.373),nutrient('Selenium, Se','MG',.0308),nutrient('Vitamin D (D2 + D3)','µg',2.2),
+    nutrient('Fluoride, F','UG',90),nutrient('Chromium, Cr','UG',''),nutrient('Molybdenum, Mo','UG',null),
+    nutrient('PUFA 18:3 n-3 c,c,c (ALA)','G',.17),nutrient('PUFA 20:5 n-3 (EPA)','MG',30),nutrient('Fatty acids, total n-3','G',.25),
+    nutrient('PUFA 18:2 n-6 c,c','G',3.7),nutrient('PUFA 20:4 n-6','G',.2),nutrient('Sugar, added','G',2),nutrient('Niacin, added','MG',0),
+  ]);
+  assert.deepEqual(Object.fromEntries(Object.entries(m.per100).map(([key,value])=>[key,roundNutrition(value,8)])),
+    {chol:373,selenium:30.8,vitD:2.2,fluoride:.09,omega3:.25,omega6:3.9,ala:.17,la:3.7,addedNiacin:0});
+  assert.deepEqual(m.partial,['omega6']);
+  const o=mapOffNutriments({'vitamin-d_100g':.000002,'salt_100g':.5,'cholesterol_100g':0,'vitamin-b9_100g':.0001});
+  assert.deepEqual(o,{vitD:2,sodium:200,chol:0});
+  assert.deepEqual(portionNutrition({chol:0,iron:null,chromium:'',selenium:.125},40),{chol:0,selenium:.05});
+});
+
+test('yaş, cinsiyet ve alım kaynağı için RDA, AI, CDRR ve UL ayrı uygulanır',()=>{
+  const refs=intakeReferences({age:34,sex:'f'});
+  assert.deepEqual(refs.iron,{RDA:18,UL:45});
+  assert.deepEqual(refs.magnesium,{RDA:320,UL:350});
+  assert.deepEqual(refs.sodium,{AI:1500,CDRR:2300});
+  assert.equal(refs.chol,undefined);
+  assert.equal(refs.sugar,undefined);
+  assert.equal(refs.omega3,undefined);
+  assert.deepEqual(refs.ala,{AI:1.1});
+  assert.deepEqual(intakeReferences({age:75,sex:'m'}).calcium,{RDA:1200,UL:2000});
+  assert.deepEqual(intakeReferences({age:15,sex:'m'}).iron,{RDA:11,UL:45});
+  assert.deepEqual(intakeReferences({age:'',sex:'f'}),{});
+  const meals=[{magnesium:600,vitA:4500,retinol:50,vitC:91,folate:2500,folicAcid:100,addedNiacin:5}];
+  const supplements=[{magnesium:351,folicAcid:901,addedNiacin:31,vitD:105,vitE:1500,syntheticVitE:5}];
+  const limits=intakeUpperLimits(refs,meals,supplements);
+  assert.equal(limits.magnesium.exceeded,true);
+  assert.equal(limits.magnesium.amount,351);
+  assert.equal(intakeUpperLimits(refs,meals,[]).magnesium.exceeded,false);
+  assert.equal(limits.vitA.exceeded,false);
+  assert.equal(limits.vitE.exceeded,false);
+  assert.equal(limits.vitC.exceeded,false);
+  assert.equal(limits.vitD.exceeded,true);
+  assert.equal(limits.folate.exceeded,true);
+  assert.equal(limits.niacinEquivalent.exceeded,true);
+  assert.equal(limits.molybdenum.amount,null);
+  assert.equal(limits.molybdenum.exceeded,false);
 });
 
 test('API, yedekli şema yükseltmesi, eski öğünler ve yeniden giriş', async () => {
@@ -150,6 +275,16 @@ test('API, yedekli şema yükseltmesi, eski öğünler ve yeniden giriş', async
     const products=(await call('GET','/api/foods/search?q=basmati')).items;
     assert.equal(products.length,5);
     assert.ok(products.some(x=>x.profile.id===lunch.items[0].profile.id));
+
+    const eggs=await call('POST','/api/offline-estimate',{text:'2 haşlanmış yumurta ve 1 yumurta akı',strict:true});
+    assert.deepEqual(eggs.unmatched,[]);
+    assert.deepEqual(eggs.items.map(x=>x.nutrition.chol),[373,0]);
+    const cooked=await call('POST','/api/offline-estimate',{text:'Haşlanmış yumurta (3 sarı + 2 beyaz)',strict:true});
+    assert.deepEqual(cooked.issues,[]);
+    assert.deepEqual(cooked.items.map(x=>[x.g,x.nutrition.chol]),[[51,599.25],[66,0]]);
+    const previous=await call('GET','/api/foods/profile?id=usda:173424:sr2018&g=100');
+    assert.equal(previous.nutrition.omega3,undefined);
+    assert.equal(eggs.items[0].nutrition.omega3,.043);
 
     const data=structuredClone(legacy), date='2026-12-09';
     const entries=[...lunch.items.map(x=>({...x,type:'Öğle'})),...dinner.items.map(x=>({...x,type:'Akşam'}))];
