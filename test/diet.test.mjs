@@ -7,15 +7,11 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { calculateDiet, dayAfter, dietInputs, mifflin, reviewDiet, weekday } from '../diet-engine.js';
-import { editMenuDay, menuFoods, menuTotals, weeklyMenu } from '../diet-menu.js';
-import { createLocalFoods } from '../localfoods.js';
 
 const now='2026-12-10';
 const adult={age:34,weight:82,target:75,height:178,date:'2027-04-20',sex:'m',steps:8000,training:3,activity:'light',
-  meals:4,preference:'mixed',budget:'standard',strategy:'balanced',screen:'clear',cycle:true};
+  strategy:'balanced',screen:'clear',cycle:true};
 const calc = props => calculateDiet(dietInputs({...adult,...props},now),now);
-const foodSource=createLocalFoods({file:new URL('../localdata/foods.json',import.meta.url).pathname});
-const refs={get:id=>foodSource.profileById(id)};
 
 test('Mifflin, teorik tarih, uygulanabilir sınırlar, adaptasyon ve makro enerjisi',()=>{
   const b=calc({}),urgent=calc({date:'2026-12-17',strategy:'deadline'});
@@ -49,37 +45,13 @@ test('Mifflin, teorik tarih, uygulanabilir sınırlar, adaptasyon ve makro enerj
   assert.equal(calc({target:82}).eta,now);
 });
 
-test('risk taraması doğrulanır, hızlı tarih sınırları ve alerji kontrolü atlanamaz',()=>{
-  for(const change of [{age:17},{target:48},{screen:'review'},{screen:undefined},{bodyFat:7},{weight:135},{allergies:['other']}]){
+test('risk taraması ve hızlı tarih sınırları atlanamaz',()=>{
+  for(const change of [{age:17},{target:48},{screen:'review'},{screen:undefined},{bodyFat:7},{weight:135}]){
     assert.throws(()=>calc({...change,acceptPerformanceLoss:true}),{code:'diet_review_required'});
   }
   assert.throws(()=>calc({date:'2027-02-30'}),{code:'bad_diet'});
   assert.throws(()=>calc({trainingDays:[0,1]}),{code:'bad_diet'});
   assert.throws(()=>calc({steps:null}),{code:'bad_diet'});
-});
-
-test('referans menü deterministik, öğün sayısı ve tercih filtreleri uygulanıyor',()=>{
-  const inputs=dietInputs({...adult,preference:'vegan',budget:'economy',allergies:['gluten','nuts'],meals:5},now);
-  const targets=calculateDiet(inputs,now),foods=menuFoods(inputs,refs);
-  const plan=weeklyMenu(inputs,targets,foods),foodsById=new Map(foods.map(x=>[x.id,x]));
-  assert.deepEqual(plan,weeklyMenu(inputs,targets,foods));
-  assert.equal(plan.length,7);
-  assert.ok(plan.every(day=>day.meals.length===5&&day.totals.kcal>=targets.floor&&day.totals.kcal<=targets.ceiling));
-  assert.equal(plan.filter(d=>d.training).length,3);
-  assert.equal(plan[0].meals.filter(m=>m.label.startsWith('Antrenman')).length,2);
-  assert.ok(foods.every(f=>!/(bulgur|yulaf|badem|tavuk|yoğurt|peynir|yumurta|somon|ton balığı)/i.test(f.name)));
-  for(const day of plan)assert.deepEqual(day.totals,menuTotals(day.meals,foodsById));
-  const items=plan[0].meals.flatMap(m=>m.items);
-  const first=foodsById.get(items[0].foodId);
-  const grams=items[0].grams===first.max?first.max-1:items[0].grams+1;
-  const newDay=editMenuDay(plan[0],[{foodId:first.id,grams},...items.slice(1)],targets,foods);
-  assert.notEqual(newDay.totals.kcal,plan[0].totals.kcal);
-  assert.throws(()=>editMenuDay(plan[0],[{foodId:'usda:173424:sr2018',grams:100},...items.slice(1)],targets,foods),{code:'bad_diet'});
-  const strict={...inputs,allergies:['soy','legumes']};
-  assert.throws(()=>weeklyMenu(strict,targets,menuFoods(strict,refs)),{code:'diet_menu_limits'});
-  const full=menuFoods(dietInputs({...adult,budget:'flexible'},now),refs);
-  assert.match(full.find(x=>x.id==='usda:171794:sr2018').name,/Tavada kavrulmuş/);
-  assert.match(full.find(x=>x.id==='usda:173904:sr2018').name,/kuru tart/);
 });
 
 function reviewData(plan, date, overload=false) {
@@ -112,20 +84,18 @@ test('haftalık rapor yeterli veri, uyum ve performansa göre öneriyi sınırla
   assert.equal(reviewDiet(plan,now,daily).suggestion,null);
 });
 
-test('spor yapmayan kullanıcı için günlük hedef ve antrenmansız menü oluşturulur',()=>{
-  const input=dietInputs({...adult,training:0,cycle:true,meals:5},now);
+test('spor yapmayan kullanıcı için tek günlük hedef oluşturulur',()=>{
+  const input=dietInputs({...adult,training:0,cycle:true},now);
   assert.deepEqual(input.trainingDays,[]);
   assert.equal(input.cycle,false);
   const calc=calculateDiet(input,now);
   assert.ok(calculateDiet({...input,steps:0},now).tdee<calc.tdee);
   assert.equal(calc.targets.cycled,false);
   assert.deepEqual(calc.targets.training,calc.targets.rest);
-  const menu=weeklyMenu(input,calc,menuFoods(input,refs));
-  assert.equal(menu.length,7);
-  assert.ok(menu.every(day=>!day.training&&day.meals.length===5&&day.meals.every(m=>!m.label.startsWith('Antrenman'))));
+
 });
 
-test('HTTP: hesap yalıtımı, yedekli migration, menü, duraklatma, arşiv ve haftalık onay',async()=>{
+test('HTTP: hesap yalıtımı, besin kaydı, yedekli geçiş, arşiv ve haftalık onay',async()=>{
   const dir=await mkdtemp(join(tmpdir(),'sh-diet-')),port=18361,base='http://127.0.0.1:'+port;
   let srv,log='';
   const cookie=['',''];
@@ -171,6 +141,12 @@ test('HTTP: hesap yalıtımı, yedekli migration, menü, duraklatma, arşiv ve h
     }finally{old.close()}
     let state=await req('GET','/diet');
     const date=state.today, inputs={...adult,date:dayAfter(date,120)};
+    const {items}=await req('GET','/foods/search?q=basmati');
+    const profile=items.find(item=>item.profile?.id==='usda:173904:sr2018')?.profile || items[0].profile;
+    const prePlanDate=dayAfter(date,-1);
+    const beforePlan=await req('POST','/diet/food',{date:prePlanDate,action:'add',foodId:profile.id,grams:100});
+    assert.equal(beforePlan.plan,null);
+    assert.equal(beforePlan.currentDay.intake.kcal,profile.per100.kcal);
     assert.equal(state.defaults.weight,82);
     assert.equal(state.defaults.target,75);
     assert.equal(state.defaults.training,2);
@@ -186,9 +162,13 @@ test('HTTP: hesap yalıtımı, yedekli migration, menü, duraklatma, arşiv ve h
     assert.equal((await req('GET','/diet')).plan,null);
 
     state=await req('POST','/diet/start',{inputs});
-    assert.deepEqual(state.plan.menu,preview.menu);
+    assert.deepEqual(state.plan.calculation,preview.calculation);
+    assert.equal((await req('GET','/diet?day='+prePlanDate)).currentDay.entries[0].id,beforePlan.currentDay.entries[0].id);
+    assert.equal(preview.menu,undefined);
+    assert.equal(state.plan.menu,undefined);
     const change=(action,extra={},status=200)=>req('POST','/diet/change',{action,id:state.plan.id,revision:state.plan.revision,...extra},status);
     const checkin=(data,day=date,status=200,account=0)=>req('POST','/diet/checkin',{id:state.plan.id,revision:state.plan.revision,date:day,...data},status,account);
+    const food=(data,status=200,account=0)=>req('POST','/diet/food',{id:state.plan.id,revision:state.plan.revision,date,...data},status,account);
     const stale=state.plan.revision;
     await req('POST','/diet/change',{action:'pause',id:state.plan.id,revision:stale},409,1);
     state=await change('pause');
@@ -197,11 +177,6 @@ test('HTTP: hesap yalıtımı, yedekli migration, menü, duraklatma, arşiv ve h
     state=await change('resume',{screen:'clear'});
     await change('pause',{revision:stale},409);
     await change('adjust',{kcal:1700},409);
-    const day=state.plan.menu[0],items=day.meals.flatMap(m=>m.items);
-    await change('menu',{day:0,items:[{foodId:'custom:xxx',grams:100},...items.slice(1)]},400);
-    state=await change('menu',{day:0,items});
-    assert.deepEqual(state.plan.menu[0],day);
-
     const historical=dayAfter(date,-17);
     const tracker={days:{[historical]:{weight:83,dietSteps:8500},[date]:{weight:84,meals:[{v:2,kcal:1920}],lift:{ex:[{n:'Squat',s:[{w:85,r:6}]}]}}}};
     const legacyMonth='m-'+historical.slice(0,7), todayMonth='m-'+date.slice(0,7);
@@ -218,11 +193,14 @@ test('HTTP: hesap yalıtımı, yedekli migration, menü, duraklatma, arşiv ve h
       const raw=fixture.prepare('SELECT data FROM diet_programs WHERE id=?').get(state.plan.id);
       const plan=JSON.parse(String(raw.data));
       plan.began=dayAfter(date,-20);plan.effective=dayAfter(date,-8);
+      plan.menu=[{legacy:true}];plan.foods=[{id:'legacy'}];
       fixture.prepare('UPDATE diet_programs SET data=? WHERE id=?').run(JSON.stringify(plan),state.plan.id);
       fixture.exec('DROP TABLE diet_checkins');
     }finally{fixture.close()}
     await launch();
     state=await req('GET','/diet');
+    assert.equal(state.plan.menu,undefined);
+    assert.equal(state.plan.foods,undefined);
     assert.equal(state.currentDay.weight,84);
     assert.equal((await req('GET','/diet?day='+historical)).currentDay.steps,8500);
     assert.equal((await req('GET','/diet?day='+healthDay)).currentDay.steps,7600);
@@ -240,6 +218,20 @@ test('HTTP: hesap yalıtımı, yedekli migration, menü, duraklatma, arşiv ve h
     assert.equal(copied.currentDay.weight,81.7);
     assert.equal(copied.currentDay.kcal,2250);
     assert.equal(copied.currentDay.hasSets,true);
+    await food({action:'add',foodId:'invalid',grams:100},400);
+    await food({action:'add',foodId:profile.id,grams:5001},400);
+    await food({action:'add',foodId:profile.id,grams:100},409,1);
+    let logged=await food({action:'add',foodId:profile.id,grams:100,meal:'Öğle',kcal:1});
+    const entry=logged.currentDay.entries[0];
+    assert.equal(entry.nutrition.kcal,profile.per100.kcal);
+    assert.equal(logged.currentDay.intake.kcal,profile.per100.kcal);
+    logged=await food({action:'edit',entryId:entry.id,grams:200,meal:'Öğle'});
+    assert.equal(logged.currentDay.intake.protein,profile.per100.protein*2);
+    logged=await food({action:'add',foodId:profile.id,grams:100,meal:'Öğle'});
+    assert.equal(logged.currentDay.intake.kcal,profile.per100.kcal*3);
+    logged=await food({action:'remove',entryId:logged.currentDay.entries[1].id});
+    assert.equal(logged.currentDay.intake.kcal,profile.per100.kcal*2);
+    await food({action:'remove',entryId:'invalid'},404);
     for(const [d,row] of Object.entries(reviewData(state.plan,date))){
       await checkin({weight:row.weight,kcal:row.kcal,steps:row.steps,trained:true,performance:8},d);
     }
@@ -250,7 +242,14 @@ test('HTTP: hesap yalıtımı, yedekli migration, menü, duraklatma, arşiv ve h
     assert.equal(state.plan.calculation.targets.average.kcal,proposed);
     assert.equal(state.plan.inputs.date,inputs.date);
     assert.equal(state.history[0].id,prior);
-    assert.equal((await req('GET','/diet?history='+prior)).selected.id,prior);
+    const archive=(await req('GET','/diet?history='+prior)).selected;
+    assert.equal(archive.id,prior);
+    assert.equal(archive.menu,undefined);
+    const archivedDb=new DatabaseSync(dbFile,{readOnly:true});
+    try {
+      const stored=JSON.parse(String(archivedDb.prepare('SELECT data FROM diet_programs WHERE id=?').get(prior).data));
+      assert.deepEqual(stored.menu,[{legacy:true}]);
+    } finally { archivedDb.close(); }
     await req('GET','/diet?history='+prior,undefined,404,1);
     const trackers=(await req('GET','/docs')).docs;
     assert.deepEqual(trackers.find(x=>x.id==='core').data,core);
@@ -272,7 +271,7 @@ test('HTTP: hesap yalıtımı, yedekli migration, menü, duraklatma, arşiv ve h
     assert.equal((await req('GET','/admin/overview')).settings.dietEnabled,false);
     assert.equal((await req('GET','/diet',undefined,503)).code,'diet_disabled');
     assert.equal((await req('GET','/diet?history='+prior,undefined,503,1)).code,'diet_disabled');
-    for(const route of ['preview','start','change','checkin']){
+    for(const route of ['preview','start','change','checkin','food']){
       assert.equal((await req('POST','/diet/'+route,{},503,1)).code,'diet_disabled');
     }
     assert.deepEqual((await req('GET','/docs')).docs.find(x=>x.id==='core').data,core);
@@ -284,6 +283,8 @@ test('HTTP: hesap yalıtımı, yedekli migration, menü, duraklatma, arşiv ve h
     assert.equal(resumed.plan.inputs.date,deadline.date);
     assert.equal(resumed.plan.inputs.target,deadline.target);
     assert.equal(resumed.currentDay.weight,81.7);
+    assert.equal(resumed.currentDay.entries[0].id,entry.id);
+    assert.equal(resumed.currentDay.intake.kcal,profile.per100.kcal*2);
     assert.equal((await req('GET','/diet?history='+prior)).selected.id,prior);
     await req('DELETE','/docs');
     assert.equal((await req('GET','/diet')).plan,null);

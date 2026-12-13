@@ -9,7 +9,6 @@ export const STRATEGIES = {
   deadline: { lossRate: .008, share: .22, deficit: 650 },
 };
 const ACTIVITY = { low: 1.20, light: 1.30, moderate: 1.40, high: 1.50 };
-export const ALLERGENS = ['dairy', 'egg', 'gluten', 'fish', 'nuts', 'soy', 'legumes', 'seeds'];
 export const WEEKDAYS = ['Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi', 'Pazar'];
 
 export class DietError extends Error {
@@ -57,20 +56,12 @@ export function dietInputs(raw, today) {
     training,
     activity: choice(raw.activity, Object.keys(ACTIVITY), 'Günlük aktivite seviyesini'),
     bodyFat: raw.bodyFat === '' || raw.bodyFat == null ? null : number(raw.bodyFat, 3, 65, 'Yağ oranı'),
-    meals: number(raw.meals, 2, 6, 'Günlük öğün sayısı', true),
-    preference: choice(raw.preference, ['mixed', 'vegetarian', 'vegan', 'pescatarian'], 'Beslenme tercihini'),
-    budget: choice(raw.budget, ['economy', 'standard', 'flexible'], 'Bütçe seviyesini'),
     strategy: choice(raw.strategy, Object.keys(STRATEGIES), 'Diyet stratejisini'),
     cycle: training > 0 && raw.cycle === true,
-    allergies: [],
     trainingDays: [],
   };
   if (!Number.isFinite(dateMs(inputs.date)) || Math.abs(daysBetween(today, inputs.date)) > 1096) {
     throw new DietError('En fazla üç yıl aralıkta geçerli bir hedef tarihi seç.');
-  }
-  if (Array.isArray(raw.allergies)) {
-    if (raw.allergies.includes('other')) expert('Katalogda tanımlı olmayan alerji için otomatik menü oluşturulamıyor.');
-    inputs.allergies = [...new Set(raw.allergies.map(v => choice(v, ALLERGENS, 'Alerji grubunu')))].sort();
   }
   if (Array.isArray(raw.trainingDays) && raw.trainingDays.length) {
     inputs.trainingDays = [...new Set(raw.trainingDays.map(v => number(v, 0, 6, 'Antrenman günü', true)))].sort();

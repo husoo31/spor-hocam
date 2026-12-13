@@ -738,9 +738,7 @@ h3,.top .d,.meal .grow,.hrow .grow,.card p,.chip,.csess-t,.csess-p{overflow-wrap
 .diet-explain{margin:0 0 12px}
 .diet-meal{padding:9px 0;border-top:1px solid var(--line)}
 .diet-meal h4{margin:0 0 6px}
-.diet-food,.diet-food-edit{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;padding:6px 0;font-size:13px}
-.diet-food>span:last-child,.diet-food-edit small{color:var(--mut)}
-.diet-food-edit{grid-template-columns:minmax(0,1fr) minmax(80px,108px);align-items:start}
-.diet-food-edit select,.diet-food-edit input{width:100%;margin-top:4px}
-.diet-days{margin:8px 0;overflow:auto}
-@media(max-width:480px){.diet-macros{grid-template-columns:repeat(3,minmax(0,1fr))}.diet-grid>div,.diet-macros>div{padding:7px}.diet-food{grid-template-columns:1fr;gap:2px}.diet-wizard .diet-fields{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.diet-search{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:end;margin:12px 0}
+.diet-search label{display:grid;gap:4px;min-width:0}
+.diet-date{display:grid;gap:4px;margin-bottom:10px}
+@media(max-width:480px){.diet-macros{grid-template-columns:repeat(3,minmax(0,1fr))}.diet-grid>div,.diet-macros>div{padding:7px}.diet-wizard .diet-fields{grid-template-columns:repeat(2,minmax(0,1fr))}}

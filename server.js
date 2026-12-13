@@ -1606,12 +1606,13 @@ async function handleApi(req, res, url) {
     requireDiet();
     return send(res, 200, diet.snapshot(user.id, {offset:url.searchParams.get('offset'),historyId:url.searchParams.get('history'),checkDate:url.searchParams.get('day')}));
   }
-  if (['/api/diet/preview','/api/diet/start','/api/diet/change','/api/diet/checkin'].includes(p) && m === 'POST') {
+  if (['/api/diet/preview','/api/diet/start','/api/diet/change','/api/diet/checkin','/api/diet/food'].includes(p) && m === 'POST') {
     const body = await readBody(req, 20000);
     requireDiet();
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400,'bad_diet','Geçersiz diyet isteği.');
     if (p === '/api/diet/preview') return send(res, 200, {preview:diet.prepare(body)});
     if (p === '/api/diet/checkin') return send(res, 200, diet.checkin(user.id, body));
+    if (p === '/api/diet/food') return send(res, 200, diet.food(user.id, body));
     return send(res, 200, p === '/api/diet/start' ? diet.start(user.id, body) : diet.change(user.id, body));
   }
   if (p === '/api/foods/search' && m === 'GET') {

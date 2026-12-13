@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { calculateDiet, dayAfter, dateMs, dietDeadline, dietInputs, DietError, reviewDiet, weekday } from './diet-engine.js';
-import { editMenuDay, menuFoods, weeklyMenu } from './diet-menu.js';
-import { sumNutrition } from './public/nutrition.js';
+import { MACROS, nutrientValues, portionNutrition, quantity, sumNutrition } from './public/nutrition.js';
+
+const DIET_NUTRIENTS = [...MACROS, 'fiber'];
 
 const checkRevision = (plan, body) => {
   if ((plan?.id ?? null) !== (body.id ?? null) || (plan?.revision ?? null) !== (body.revision ?? null)) {
@@ -16,11 +17,27 @@ const value = (input, low, high) => {
 const decode = row => row && {
   ...JSON.parse(String(row.data)), id: row.id, status: row.status, revision: row.revision, created: row.created,
 };
+function planForDisplay(plan) {
+  if (!plan) return null;
+  const { menu, foods, ...rest } = plan;
+  return rest;
+}
 const checkinValues = (row) => ({
   weight: row.weight ?? null, kcal: row.kcal ?? null, steps: row.steps ?? null,
   trained: row.trained ?? Boolean(row.lift?.ex.some(e=>Array.isArray(e.s)&&e.s.some(s=>Number(s?.r)>0))),
   lift: row.lift ?? null, performance: row.performance ?? null,
+  foods: row.foods ?? [], trackedNutrition: row.trackedNutrition ?? null,
 });
+const foodNutrition = food => portionNutrition(food.per100, food.g);
+
+function dietTotals(rows) {
+  if (!rows.length) return null;
+  const totals = sumNutrition(rows, DIET_NUTRIENTS);
+  for (const key of DIET_NUTRIENTS) {
+    if (rows.some(row => !Number.isFinite(row[key]))) totals[key] = null;
+  }
+  return totals;
+}
 
 function checkinNumber(input, low, high, name, integer = false) {
   if (input == null || input === '') return null;
@@ -92,11 +109,14 @@ export function createDietStore(db, profiles, readHealth, today) {
     for (const row of months.all(user, from.slice(0, 7), to.slice(0, 7))) {
       for (const [date, day] of Object.entries(JSON.parse(String(row.data)).days || {})) {
         if (!Number.isFinite(dateMs(date)) || date < from || date > to || !day || typeof day !== 'object') continue;
-        const meals = Array.isArray(day.meals) ? day.meals.filter(m => m && typeof m === 'object') : [];
+        const meals = Array.isArray(day.meals) ? day.meals.filter(m => m && typeof m === 'object').map(nutrientValues) : [];
         const supps = Object.values(day.sup || {}).reduce((sum, s) => sum + (value(s?.n?.kcal, 0, 10000) || 0) * (value(s?.c, 0, 100) || 0), 0);
+        const trackedNutrition = dietTotals(meals);
+        if (trackedNutrition?.kcal != null) trackedNutrition.kcal += supps;
         result[date] = {
           weight: value(day.weight, 25, 300),
           kcal: meals.length ? sumNutrition(meals, ['kcal']).kcal + supps : null,
+          trackedNutrition,
           steps: value(day.dietSteps, 0, 100000) ?? value(health[date]?.steps, 0, 100000),
           bodyFat: value(day.meas?.yag, 3, 65),
           lift: day.lift && Array.isArray(day.lift.ex) ? {...day.lift, ex:day.lift.ex.filter(e=>e && typeof e === 'object')} : null,
@@ -112,9 +132,15 @@ export function createDietStore(db, profiles, readHealth, today) {
   }
 
   function dailyData(user, from, to, plan) {
-    return Object.fromEntries(listCheckins.all(user, from, to).map(row => [row.date, {
-      ...JSON.parse(String(row.data)), treatment: plan.inputs.trainingDays.includes(weekday(row.date)) ? 'training' : 'rest',
-    }]));
+    return Object.fromEntries(listCheckins.all(user, from, to).map(row => {
+      const record = checkinValues(JSON.parse(String(row.data)));
+      const kcal = record.foods.length ? sumNutrition(record.foods.map(foodNutrition), ['kcal']).kcal : record.kcal;
+      return [row.date,{...record,kcal,treatment:plan.inputs.trainingDays.includes(weekday(row.date)) ? 'training' : 'rest'}];
+    }));
+  }
+
+  function readCheckin(user, date) {
+    return checkinValues(JSON.parse(String(getCheckin.get(user, date)?.data || '{}')));
   }
 
   function defaults(user, now) {
@@ -149,10 +175,14 @@ export function createDietStore(db, profiles, readHealth, today) {
     const rows = history.all(user, offset);
     const selected = options.historyId ? decode(get.get(user, options.historyId)) : null;
     if (options.historyId && selected?.status !== 'archived') throw new DietError('Geçmiş plan bulunamadı.', 'not_found', 404);
-    if (!plan) return { today:now, plan:null, defaults:defaults(user, now), history:[], selected:null, more:false };
     const firstDay = dayAfter(now, -179);
     const checkDate = Number.isFinite(dateMs(options.checkDate)) && options.checkDate >= firstDay && options.checkDate <= now
       ? options.checkDate : now;
+    const {weight, steps, kcal, trained, performance, lift, foods, trackedNutrition} = readCheckin(user, checkDate);
+    const entries = foods.map(food => ({...food, nutrition:foodNutrition(food)}));
+    const intake = entries.length ? dietTotals(entries.map(entry => entry.nutrition)) : (kcal == null ? null : {...trackedNutrition,kcal});
+    const currentDay = {weight,steps,kcal,trained,performance,hasSets:Boolean(lift),entries,intake};
+    if (!plan) return {today:now,plan:null,defaults:defaults(user,now),firstDay,checkDate,currentDay,history:[],selected:null,more:false};
     const daily = dailyData(user, firstDay, now, plan);
     const weights = Object.keys(daily).sort().flatMap(date => daily[date].weight ? [{date,weight:daily[date].weight}] : []);
     const report = reviewDiet(plan, now, daily);
@@ -161,7 +191,6 @@ export function createDietStore(db, profiles, readHealth, today) {
     const currentWeight = completedWeights.length >= 3
       ? completedWeights.reduce((sum, point) => sum + point.weight, 0) / completedWeights.length
       : recentWeights.at(-1)?.weight ?? plan.calculation.weight;
-    const {weight, steps, kcal, trained, performance, lift} = checkinValues(daily[checkDate] || {});
     const deadline = dietDeadline(plan.inputs, now, currentWeight);
     let projection = null, projectionError = '';
     try {
@@ -179,8 +208,8 @@ export function createDietStore(db, profiles, readHealth, today) {
       report.suggestion = null;
     }
     return {
-      today:now, plan, report, projection, projectionError, currentWeight, deadline, firstDay, checkDate,
-      currentDay:{weight,steps,kcal,trained,performance,hasSets:Boolean(lift)}, weights, selected,
+      today:now, plan:planForDisplay(plan), report, projection, projectionError, currentWeight, deadline, firstDay, checkDate,
+      currentDay, weights, selected:planForDisplay(selected),
       history:rows.slice(0, 20).map(row => {
         const p = decode(row);
         return {id:p.id, created:p.created, target:p.inputs.target, strategy:p.inputs.strategy, kcal:p.calculation.targets.average.kcal, effective:p.effective};
@@ -189,41 +218,70 @@ export function createDietStore(db, profiles, readHealth, today) {
     };
   }
 
-  function checkin(user, body) {
+  function changeCheckin(user, body, change) {
     const now = today(), date = body.date;
     if (!Number.isFinite(dateMs(date)) || date < dayAfter(now, -179) || date > now) throw new DietError('Geçerli bir diyet kayıt tarihi seç.');
     transaction(() => {
-      const plan = decode(active.get(user));
-      checkRevision(plan, body);
-      if (!plan) throw new DietError('Önce bir plan oluştur.');
-      const previous = checkinValues(JSON.parse(String(getCheckin.get(user, date)?.data || '{}')));
-      let record;
-      if (body.source === 'tracker') {
-        const source = checkinValues(trackerData(user,date,date)[date] || {});
-        record = {
-          weight:previous.weight ?? source.weight, kcal:previous.kcal ?? source.kcal, steps:previous.steps ?? source.steps,
-          trained:previous.trained || source.trained, lift:previous.lift ?? source.lift, performance:previous.performance,
-        };
-      } else {
-        const performance = checkinNumber(body.performance, 1, 10, 'Performans puanı', true);
-        const trained = body.trained === true || performance !== null;
-        record = {
-          weight:checkinNumber(body.weight, 25, 300, 'Tartı'), kcal:checkinNumber(body.kcal, 0, 20000, 'Alınan kalori'),
-          steps:checkinNumber(body.steps, 0, 100000, 'Adım', true), trained, performance, lift:trained ? previous.lift : null,
-        };
-      }
-      if (record.weight === null && record.kcal === null && record.steps === null && !record.trained) eraseCheckin.run(user, date);
+      checkRevision(decode(active.get(user)), body);
+      const record = change(readCheckin(user,date),date);
+      if (record.weight === null && record.kcal === null && record.steps === null && !record.trained && !record.foods.length) eraseCheckin.run(user, date);
       else saveCheckin.run(user, date, JSON.stringify(record));
     });
     return snapshot(user, {checkDate:date});
   }
 
+  function checkin(user, body) {
+    return changeCheckin(user, body, (previous,date) => {
+      if (body.source === 'tracker') {
+        const source = checkinValues(trackerData(user,date,date)[date] || {});
+        return {
+          ...previous,
+          weight:previous.weight ?? source.weight, kcal:previous.kcal ?? source.kcal, steps:previous.steps ?? source.steps,
+          trained:previous.trained || source.trained, lift:previous.lift ?? source.lift,
+          trackedNutrition:previous.kcal == null ? source.trackedNutrition : previous.trackedNutrition,
+        };
+      }
+      const performance = checkinNumber(body.performance, 1, 10, 'Performans puanı', true);
+      const trained = body.trained === true || performance !== null;
+      const kcal = checkinNumber(body.kcal, 0, 20000, 'Alınan kalori');
+      return {
+        ...previous, weight:checkinNumber(body.weight, 25, 300, 'Tartı'), kcal,
+        steps:checkinNumber(body.steps, 0, 100000, 'Adım', true), trained, performance, lift:trained ? previous.lift : null,
+        trackedNutrition:kcal===previous.kcal ? previous.trackedNutrition : null,
+      };
+    });
+  }
+
+  function food(user, body) {
+    return changeCheckin(user, body, record => {
+      const index = record.foods.findIndex(entry => entry.id === body.entryId);
+      if (body.action === 'remove' || body.action === 'edit') {
+        if (index < 0) throw new DietError('Besin kaydı bulunamadı.', 'not_found', 404);
+      } else if (body.action !== 'add') throw new DietError('Geçersiz besin işlemi.');
+      if (body.action === 'remove') {
+        record.foods.splice(index,1);
+        return record;
+      }
+      const g = quantity(body.grams);
+      if (!g) throw new DietError('0 ile 5.000 g arasında bir gramaj gir.');
+      const meal = typeof body.meal === 'string' ? body.meal.trim().slice(0,60) : '';
+      if (body.action === 'edit') {
+        Object.assign(record.foods[index], {g,meal});
+        return record;
+      }
+      if (record.foods.length >= 80) throw new DietError('Bir güne en fazla 80 besin kaydedilebilir.');
+      const profile = typeof body.foodId === 'string' && body.foodId.length <= 160 && profiles.get(body.foodId);
+      if (!profile) throw new DietError('Aramadan bir besin seç.');
+      const {id:foodId, name, source, per100} = profile;
+      record.foods.push({id:randomUUID(),foodId,name,source,per100,g,meal});
+      return record;
+    });
+  }
+
   function build(inputs, now, previous = null, options = {}) {
     const startWeight = previous?.startWeight ?? inputs.weight;
     const calculation = calculateDiet(inputs, now, {...options,anchor:startWeight});
-    const foods = menuFoods(inputs, profiles);
-    const menu = weeklyMenu(inputs, calculation, foods);
-    return {inputs, calculation, foods, menu, startWeight, began:previous?.began ?? now, effective:now};
+    return {inputs, calculation, startWeight, began:previous?.began ?? now, effective:now};
   }
 
   function prepare(raw) {
@@ -258,15 +316,11 @@ export function createDietStore(db, profiles, readHealth, today) {
         const latest = Object.keys(daily).sort().reverse().find(d => daily[d].weight);
         const weight = latest ? daily[latest].weight : data.calculation.weight;
         const safe = calculateDiet(plan.inputs, now, { weight, anchor:plan.startWeight, kcal:plan.calculation.targets.average.kcal });
-        if (data.menu.some(day => day.totals.kcal < safe.floor || day.totals.kcal > safe.ceiling)) {
+        if (safe.targets.average.kcal !== plan.calculation.targets.average.kcal) {
           throw new DietError('Mevcut kilona uygun güncel bir plan oluştur.', 'diet_review_required', 422);
         }
         status = 'active';
         data.effective = now;
-      } else if (body.action === 'menu') {
-        const i = body.day;
-        if (!Number.isInteger(i) || i < 0 || i > 6) throw new DietError('Geçerli bir menü günü seç.');
-        data.menu[i] = editMenuDay(data.menu[i], body.items, data.calculation, data.foods);
       } else if (body.action === 'adjust' && status === 'active') {
         const daily = dailyData(user, dayAfter(now, -14), now, plan);
         const report = reviewDiet(plan, now, daily);
@@ -283,5 +337,5 @@ export function createDietStore(db, profiles, readHealth, today) {
     return snapshot(user);
   }
 
-  return { snapshot, prepare, start, change, checkin, erase(user) { erase.run(user); eraseCheckins.run(user); } };
+  return { snapshot, prepare, start, change, checkin, food, erase(user) { erase.run(user); eraseCheckins.run(user); } };
 }

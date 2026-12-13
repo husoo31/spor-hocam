@@ -1,3 +1,5 @@
+import { MACROS, portionNutrition, quantity, sumNutrition } from './nutrition.js';
+
 const DAYS = ['Pzt','Sal','Çar','Per','Cum','Cmt','Paz'];
 const TRAINING_OPTIONS = [['0','Spor yapmıyorum'], ...DAYS.map((_,i)=>[String(i+1),`${i+1} gün`])];
 const STRATEGIES = {
@@ -5,10 +7,6 @@ const STRATEGIES = {
   balanced: ['Dengeli kilo kaybı', 'Kilo değişim hızıyla antrenman performansı arasında denge kurar.'],
   deadline: ['Hedef tarih öncelikli', 'Başlangıç hızını seçtiğin tarihe göre hesaplar. Daha hızlı değişimde güç ve performans düşebilir.'],
 };
-const ALLERGIES = [
-  ['dairy','Süt'],['egg','Yumurta'],['gluten','Gluten'],['fish','Balık'],['nuts','Sert kabuklu yemiş'],
-  ['soy','Soya'],['legumes','Baklagiller / yer fıstığı'],['seeds','Tohumlar'],['other','Diğer alerjiler'],
-];
 const SAFETY = 'Gebelik veya emzirme, yeme bozukluğu öyküsü, diyabet ilacı, böbrek hastalığı ya da özel beslenme tedavisi gerektiren durumlarda önce doktor veya diyetisyen değerlendirmesi al.';
 const fmt = value => Number.isFinite(value) ? value.toLocaleString('tr-TR',{maximumFractionDigits:2}) : '–';
 const signed = value => Number.isFinite(value) && value > 0 ? '+'+fmt(value) : fmt(value);
@@ -32,16 +30,6 @@ function macroCards(m) {
   return `<div class="diet-macros">${stat('Kalori',fmt(m.kcal),'kcal')}${stat('Protein',fmt(m.protein),'g')}${stat('Karbonhidrat',fmt(m.carbs),'g')}${stat('Yağ',fmt(m.fat),'g')}${stat('Lif',fmt(m.fiber),'g')}</div>`;
 }
 
-function dateStatus(projection, inputs) {
-  if (!projection) return '';
-  if (projection.reached) return '<p class="note">Hedef kiloya ulaşıldı.</p>';
-  if (!projection.feasible) {
-    return `<p class="flag">Seçilen tarihe hesaplanan güvenli sınırlar içinde ulaşılamıyor. ${projection.earliest?`En erken uygulanabilir tahmin ${dateLabel(projection.earliest)}.`:'Uygulanabilir bir tarih öngörülemedi.'}</p>`;
-  }
-  if (projection.eta && projection.eta <= inputs.date) return '<p class="note">Model, bu planla seçilen tarihe ulaşılabileceğini öngörüyor.</p>';
-  return '<p class="note">Bu kalori hedefiyle tahmini varış, seçilen tarihten daha ileride.</p>';
-}
-
 function estimate(c, inputs, live = null) {
   const deadline = live?.deadline ?? c;
   const projection = live ? live.projection : c;
@@ -61,8 +49,8 @@ function estimate(c, inputs, live = null) {
       ${stat('Bazal metabolizma',fmt(Math.round(projection?.bmr ?? c.bmr)),'kcal/gün')}
       ${stat('Tahmini harcama',fmt(Math.round(projection?.tdee ?? c.tdee)),'kcal/gün')}
       ${stat('Tahmini varış',projection?.eta?dateLabel(projection.eta):'Hesaplanamadı')}
+      ${projection?.earliest&&projection.earliest!==projection.eta&&!projection.feasible?stat('En erken tahmin',dateLabel(projection.earliest)):''}
     </div>
-    ${live?'':dateStatus(projection,inputs)}
     <p class="note">Kalori hedefi Mifflin–St Jeor bazal hesabı, hareket, adım, antrenman, strateji ve asgari alım sınırına dayanır. Kilo değiştikçe tahmin güncellenir.</p></div>`;
 }
 
@@ -77,9 +65,8 @@ function targetCards(plan, day) {
 function wizard(state, esc) {
   const {draft:d,step,snapshot,preview} = state;
   if (step===3 && preview) {
-    return `<div class="card"><h3>Plan önizlemesi</h3><p class="mut small">${STRATEGIES[d.strategy][0]} · ${d.meals} öğün</p></div>
+    return `<div class="card"><h3>Plan önizlemesi</h3><p class="mut small">${STRATEGIES[d.strategy][0]}</p></div>
       ${estimate(preview.calculation,preview.inputs)}${targetCards(preview,snapshot.today)}
-      ${menu(preview,0,null,esc,'preview')}
       <div class="btnrow"><button class="btn alt" data-a="dietback">Geri</button><button class="btn" data-a="dietstart">Planı başlat</button></div>`;
   }
   /** @type {[name:string,label:string,options?:{type?:string,min?:number,max?:number,step?:number}][]} */
@@ -100,18 +87,14 @@ function wizard(state, esc) {
   let form;
   if(step===0)form=`<h3>Kilo ve hedef tarihi</h3><div class="diet-fields">${nameFields.filter(x=>!present.includes(x)).map(core).join('')}</div>
     ${present.length?`<details class="diet-details"><summary>Mevcut bilgileri gör ve düzenle</summary><div class="diet-fields">${present.map(core).join('')}</div></details>`:''}`;
-  else if(step===1)form=`<h3>Hareket ve öğün düzeni</h3><div class="diet-fields">
+  else if(step===1)form=`<h3>Hareket düzeyi</h3><div class="diet-fields">
     ${field('steps','Günlük ortalama adım',d,esc,{min:0,max:35000,step:1})}
     ${select('training','Haftalık antrenman sayısı',{...d,training:String(d.training??'')},TRAINING_OPTIONS)}
     ${select('activity','Antrenman dışı fiziksel aktivite',d,[['low','Çoğunlukla oturarak'],['light','Gün içinde hafif hareket'],['moderate','Ayakta veya hareketli iş'],['high','Fiziksel iş']])}
-    ${field('bodyFat','Yağ oranı, varsa (%)',d,esc,{min:3,max:65,required:false})}
-    ${field('meals','Günlük öğün sayısı',d,esc,{min:2,max:6,step:1})}</div>
+    ${field('bodyFat','Yağ oranı, varsa (%)',d,esc,{min:3,max:65,required:false})}</div>
     <fieldset class="diet-options" data-diet-training ${String(d.training)==='0'?'hidden disabled':''}><legend>Antrenman günleri (isteğe bağlı)</legend><div class="diet-checks">${DAYS.map((day,i)=>`<label><input type="checkbox" name="trainingDays" value="${i}" ${d.trainingDays?.includes(i)?'checked':''}>${day}</label>`).join('')}</div><p class="note">Boş bırakırsan seçtiğin sayıya göre günler haftaya dağıtılır.</p>
     <div class="diet-checks"><label><input type="checkbox" name="cycle" ${d.cycle?'checked':''}>Antrenman ve dinlenme günlerinde farklı kalori ve karbonhidrat</label></div></fieldset>`;
-  else form=`<h3>Beslenme tercihleri ve strateji</h3><div class="diet-fields">
-    ${select('preference','Beslenme biçimi',d,[['mixed','Karma'],['vegetarian','Vejetaryen'],['vegan','Vegan'],['pescatarian','Balık tüketiyorum']])}
-    ${select('budget','Bütçe',d,[['economy','Ekonomik'],['standard','Orta'],['flexible','Esnek']])}</div>
-    <fieldset class="diet-options"><legend>Alerjiler</legend><div class="diet-checks">${ALLERGIES.map(([key,label])=>`<label><input type="checkbox" name="allergies" value="${key}" ${d.allergies?.includes(key)?'checked':''}>${label}</label>`).join('')}</div><p class="note">Ürün etiketini ve çapraz temas riskini ayrıca kontrol et. Bütçe seçimi menüdeki göreli ürün gruplarına dayanır.</p></fieldset>
+  else form=`<h3>Diyet stratejisi</h3>
     <fieldset class="diet-options"><legend>${Number(d.weight)>Number(d.target)?'Kilo verme sürecinde önceliğiniz nedir?':'Süreçte önceliğiniz nedir?'}</legend>
       ${Object.entries(STRATEGIES).map(([key,[title,desc]])=>`<label class="diet-choice"><input type="radio" name="strategy" value="${key}" ${d.strategy===key?'checked':''} required><span><b>${title}</b><small>${desc}</small></span></label>`).join('')}</fieldset>
     <fieldset class="diet-options"><legend>Sağlık taraması</legend><p class="small mut">${SAFETY}</p>
@@ -137,29 +120,47 @@ function weightChart(title, rows, color, esc) {
     </svg><p class="small mut">${fmt(rows[0].weight)} kg → ${fmt(rows.at(-1).weight)} kg</p></div>`;
 }
 
-function menu(plan, selected, state, esc, mode='active') {
-  const day = plan.menu[selected] || plan.menu[0];
-  const byId = new Map(plan.foods.map(food=>[food.id,food]));
-  let ix = 0;
-  const editing = state?.editing && mode==='active';
-  const rows = day.meals.map(meal=>`<section class="diet-meal"><h4>${esc(meal.label)}</h4>${meal.items.map(item=>{
-    const food=byId.get(item.foodId);
-    if(!food)return '';
-    const i=ix++, draft=editing&&state.menuDraft?.[i];
-    const choice=byId.get(draft?.foodId)||food;
-    return editing?`<div class="diet-food-edit">
-        <label>Besin<select name="food" data-i="dietfood" aria-label="${esc(meal.label)} besin ${i+1}">${plan.foods.filter(f=>f.group===food.group).map(f=>`<option value="${esc(f.id)}" data-min="${f.min}" data-max="${f.max}" ${f.id===choice.id?'selected':''}>${esc(f.name)}</option>`).join('')}</select></label>
-        <label>Gramaj<input name="grams" type="number" required min="${choice.min}" max="${choice.max}" step="any" value="${esc(draft?.grams??item.grams)}"><small data-diet-grams>${choice.min}–${choice.max} g</small></label></div>`
-      :`<div class="diet-food"><span>${esc(food.name)}</span><span class="num">${fmt(item.grams)} g · ${fmt(Math.round(food.per100.kcal*item.grams/100))} kcal</span></div>`;
-    }).join('')}</section>`).join('');
-  return `<div class="card"><h3>${mode==='preview'?'Menü örneği':mode==='history'?'Geçmiş haftalık menü':'Haftalık menü'}</h3>
-    ${mode==='preview'?'':`<div class="seg diet-days" aria-label="${mode==='history'?'Geçmiş menü günü':'Menü günü'}">${DAYS.map((name,i)=>`<button data-a="${mode==='history'?'diethistoryday':'dietday'}" data-day="${i}" class="${i===day.day?'on':''}" aria-pressed="${i===day.day}">${name}</button>`).join('')}</div>`}
-    <p class="small mut">${DAYS[day.day]} · ${plan.inputs.training?(day.training?'Antrenman · ':'Dinlenme · '):''}Hedef ${fmt(day.target.kcal)} kcal</p>
-    ${macroCards(day.totals)}
-    ${Math.abs(day.totals.kcal-day.target.kcal)>day.target.kcal*.05||day.totals.protein<day.target.protein*.90?'<p class="note">Menü toplamı günlük hedeften farklı. Porsiyonları menü üzerinden düzenleyebilirsin.</p>':''}
-    ${editing?`<form data-f="dietmenu">${rows}<div class="btnrow"><button type="button" class="btn alt" data-a="dietmenucancel">İptal</button><button class="btn">Menüyü kaydet</button></div></form>`:
-    rows+(mode==='active'?`<button class="btn alt" data-a="dietmenuedit">Gramaj ve alternatifleri düzenle</button>`:'')}
-    </div>`;
+const nutritionLine = n => `${fmt(n.kcal)} kcal · P ${fmt(n.protein)} g · K ${fmt(n.carbs)} g · Y ${fmt(n.fat)} g`;
+
+export function dietFoodPreview(food) {
+  const grams = quantity(food.grams);
+  return grams ? nutritionLine(portionNutrition(food.per100,grams)) : 'Hesaplamak için gramajı gir.';
+}
+
+function foodJournal(state, esc) {
+  const {checkDate,currentDay} = state.snapshot;
+  const {entries,intake,kcal} = currentDay;
+  const pending = state.loading || state.busy ? 'disabled' : '';
+  const draft = state.foodDraft;
+  const meals = new Map();
+  for(const entry of entries){
+    if(!meals.has(entry.meal))meals.set(entry.meal,[]);
+    meals.get(entry.meal).push(entry);
+  }
+  const rows = [...meals].map(([name,items])=>`<section class="diet-meal"><h4>${esc(name||'Öğün adı girilmemiş')}</h4>
+    ${name&&items.length>1?`<p class="small num">${nutritionLine(sumNutrition(items.map(item=>item.nutrition),MACROS))}</p>`:''}
+    ${items.map(item=>`<div class="meal">
+      <div class="grow"><b>${esc(item.name)}</b><div class="small mut">${fmt(item.g)} g · ${nutritionLine(item.nutrition)}</div></div>
+      <button type="button" class="btn alt sm" data-a="dietfoodedit" data-id="${esc(item.id)}" ${pending}>Düzenle</button>
+      <button type="button" class="btn alt sm" data-a="dietfoodremove" data-id="${esc(item.id)}" ${pending}>Sil</button>
+    </div>`).join('')}</section>`).join('');
+  return `<section class="card"><h3>Yediklerim</h3>
+    <label class="diet-date">Kayıt tarihi<input type="date" data-i="dietcheckdate" value="${esc(checkDate)}" min="${esc(state.snapshot.firstDay)}" max="${esc(state.snapshot.today)}"></label>
+    ${intake?macroCards(intake):'<p class="mut small">Bu gün için besin kaydı yok.</p>'}
+    ${entries.length&&kcal!=null?'<p class="note">Günlük toplam yalnızca aşağıdaki besinleri kullanır. Elle girilen veya kopyalanan toplam eklenmez.</p>':''}
+    ${rows}
+    <form data-f="dietsearch" class="diet-search">
+      <label>Yediğin besini ara<input type="search" name="q" minlength="2" maxlength="80" value="${esc(state.foodQuery)}" required></label>
+      <button class="btn alt" ${pending}>Ara</button>
+    </form>
+    ${draft?'':(state.foodResults?.map(item=>`<div class="meal"><div class="grow">${esc(item.name)}<div class="small mut">${esc(item.source)} · 100 g için ${fmt(item.per100.kcal)} kcal</div></div><button type="button" class="btn alt sm" data-a="dietfoodpick" data-id="${esc(item.id)}" ${pending}>Seç</button></div>`).join('') ?? '')}
+    ${state.foodResults?.length===0?'<p class="note">Besin bulunamadı. Ürün veya marka adıyla tekrar ara.</p>':''}
+    ${draft?`<form data-f="dietfood" class="diet-meal"><h4>${esc(draft.name)}</h4><div class="diet-fields">
+      ${field('grams','Gramaj (g)',draft,esc,{min:0.01,max:5000})}
+      <label>Öğün adı (isteğe bağlı)<input name="meal" maxlength="60" value="${esc(draft.meal)}"></label>
+      </div><p class="small num" data-diet-food-preview role="status">${dietFoodPreview(draft)}</p>
+      <div class="btnrow"><button type="button" class="btn alt" data-a="dietfoodcancel">İptal</button><button class="btn" ${pending}>${draft.entryId?'Değişikliği kaydet':'Besini kaydet'}</button></div></form>`:''}
+    </section>`;
 }
 
 function weekly(report, issue) {
@@ -176,11 +177,11 @@ function weekly(report, issue) {
 
 export function dietView(state, esc) {
   const s=state.snapshot,p=s?.plan;
-  const head=`<div class="today-heading"><div><h1>Akıllı Diyet</h1><p>Kilo hedefin, haftalık menün ve ilerlemen.</p></div></div>`;
+  const head=`<div class="today-heading"><div><h1>Akıllı Diyet</h1><p>Kilo hedefin, yediklerin ve ilerlemen.</p></div></div>`;
   const alert=state.error?`<div class="card warn" role="alert">${esc(state.error)}</div>`:'';
   if(!s)return head+alert+(state.loading?'<p class="mut" role="status">Plan yükleniyor…</p>':'<button class="btn alt" data-a="dietreload">Yenile</button>');
   if(state.step!==null)return head+alert+wizard(state,esc);
-  if(!p)return head+alert+`<div class="card"><h3>İlk diyet planını oluştur</h3><p class="mut small">Hedefine ve günlük düzenine göre kalori, makro ve öğün planı oluştur.</p><button class="btn" data-a="dietnew">Sihirbazı başlat</button></div>`;
+  if(!p)return head+alert+foodJournal(state,esc)+`<div class="card"><h3>Kalori hedefini oluştur</h3><p class="mut small">Hedefine ve günlük düzenine göre kalori ve makrolarını hesapla.</p><button class="btn" data-a="dietnew">Sihirbazı başlat</button></div>`;
   const denominator=Math.abs(p.inputs.target-p.startWeight);
   const made=Math.sign(p.inputs.target-p.startWeight)*(s.currentWeight-p.startWeight);
   const progress=denominator<.2 ? 100 : Math.round(Math.max(0,Math.min(100,made/denominator*100)));
@@ -188,7 +189,7 @@ export function dietView(state, esc) {
   const projection=s.projection;
   const check={...s.currentDay,...state.checkDraft};
   const pending=state.busy||state.loading?'disabled':'';
-  const history=s.history.length||state.offset?`<div class="card"><h3>Önceki hedefler ve menüler</h3>${s.history.map(row=>`<button class="chip" data-a="diethistory" data-id="${esc(row.id)}">${dateLabel(row.effective)} · ${fmt(row.target)} kg · ${fmt(row.kcal)} kcal</button>`).join('')}
+  const history=s.history.length||state.offset?`<div class="card"><h3>Önceki hedefler</h3>${s.history.map(row=>`<button class="chip" data-a="diethistory" data-id="${esc(row.id)}">${dateLabel(row.effective)} · ${fmt(row.target)} kg · ${fmt(row.kcal)} kcal</button>`).join('')}
     <div class="btnrow">${state.offset?'<button class="btn alt sm" data-a="dietpage" data-dir="-1">Daha yeni</button>':''}${s.more?'<button class="btn alt sm" data-a="dietpage" data-dir="1">Daha eski</button>':''}</div></div>`:'';
   return head+alert+`<section class="card diet-summary"><div class="row between"><h3>Hedef kilo</h3><span class="chip">${p.status==='paused'?'Duraklatıldı':'Etkin'}</span></div>
     <p class="small mut">${STRATEGIES[p.inputs.strategy][0]}</p><div class="diet-grid">
@@ -196,22 +197,22 @@ export function dietView(state, esc) {
       ${stat(s.currentWeight<p.startWeight?'Verilen kilo':s.currentWeight>p.startWeight?'Alınan kilo':'Kilo değişimi',fmt(Math.abs(s.currentWeight-p.startWeight)),'kg')}${stat('Kalan',fmt(remaining),'kg')}
       ${stat('Hedef tarih',dateLabel(p.inputs.date))}${stat('Tahmini varış',dateLabel(projection?.eta))}
     </div><label class="small">Hedef ilerlemesi <b>%${progress}</b><progress value="${progress}" max="100"></progress></label>
-    ${dateStatus(projection,p.inputs)}
+    ${projection?.reached?'<p class="note">Hedef kiloya ulaşıldı.</p>':''}
     <div class="btnrow"><button class="btn alt" data-a="dietnew">Stratejiyi veya planı değiştir</button>
       <button class="btn alt" data-a="diettoggle">${p.status==='paused'?'Diyeti sürdür':'Diyeti duraklat'}</button></div></section>
     ${targetCards(p,s.today)}<details class="diet-explain"><summary>Kalori hesabını gör</summary>${estimate(p.calculation,p.inputs,s)}</details>
-    <form class="card" data-f="dietcheck"><h3>Diyet günlüğü</h3>
-      <label>Kayıt tarihi<input type="date" data-i="dietcheckdate" value="${esc(s.checkDate)}" min="${esc(s.firstDay)}" max="${esc(s.today)}"></label>
+    ${foodJournal(state,esc)}
+    <form class="card" data-f="dietcheck"><h3>Diyet günlüğü</h3><p class="small mut">${dateLabel(s.checkDate)}</p>
       <div class="diet-fields">${field('weight','Tartı (kg)',check,esc,{min:25,max:300,required:false})}
       ${field('steps','Adım',check,esc,{min:0,max:100000,step:1,required:false})}
-      ${field('kcal','Alınan kalori (kcal)',check,esc,{min:0,max:20000,required:false})}
+      ${field('kcal','Günlük kalori (isteğe bağlı)',check,esc,{min:0,max:20000,required:false})}
       ${field('performance','Antrenman performansı (1–10)',check,esc,{min:1,max:10,step:1,required:false})}</div>
       <div class="diet-checks"><label><input type="checkbox" name="trained" ${check.trained?'checked':''}>Antrenman yaptım</label></div>
       <p class="note">Takipten kopyalama, seçili tarihteki tartı, kalori, adım ve setleri diyet günlüğünde eksik alanlara ekler.${s.currentDay.hasSets?' Bu günün set kaydı haftalık güç karşılaştırmasına dahil.':''}</p>
       <div class="btnrow"><button class="btn" ${pending}>Kaydı güncelle</button><button class="btn alt" type="button" data-a="dietcopy" ${pending}>Takipten kopyala</button></div></form>
     ${weekly(s.report,esc(s.projectionError))}${weightChart('Gerçekleşen kilo',s.weights,'var(--fat)',esc)}
     ${weightChart('Tahmini kilo değişimi',projection?.points||[],'var(--pro)',esc)}
-    ${menu(p,state.day,state,esc)}${history}
+    ${history}
     ${s.selected?`<div class="card"><h3>Geçmiş plan · ${dateLabel(s.selected.effective)}</h3><p>${STRATEGIES[s.selected.inputs.strategy][0]} · Hedef ${fmt(s.selected.inputs.target)} kg</p>${macroCards(s.selected.calculation.targets.average)}
-      <button class="btn alt sm" data-a="dietclosehistory">Kapat</button></div>${menu(s.selected,state.historyDay,null,esc,'history')}`:''}`;
+      <button class="btn alt sm" data-a="dietclosehistory">Kapat</button></div>`:''}`;
 }
