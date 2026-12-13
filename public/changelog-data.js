@@ -231,4 +231,12 @@ window.CHANGELOG = [
     commits: [
       ['8fcd3ee', '2026-12-13 19:44', 'Diyet günlüğünü ve ana ekranda besin güvenini güncelle'],
     ] },
+  { v: 'v0.37', d: '2026-12-13 20:04', title: 'Kalori hedefleri ve günlük toplamlar', items: [
+      ['fix', 'Bugün, Analiz ve yönetici günlük görünümü artık aynı kalori hesabını kullanıyor. Hareket payı hedefe dahilse aktif kalori ikinci kez düşülmüyor.'],
+      ['fix', 'Hedefler yeniden hesaplanırken son tartı, bazal harcama ve makro hesabında birlikte kullanılıyor. Uzak hedef tarihleri gereğinden büyük kalori açığı oluşturmuyor.'],
+      ['fix', 'Diyet günlüğüne kopyalanan takviyelerin kalori ve makroları birlikte aktarılıyor. USDA enerji dönüşümü ve ürün verilerindeki ondalık sayılar düzeltiliyor.'],
+      ['iyi', 'Diyet varış tahmini, kilo değiştikçe enerji harcamasını yeniden hesaplıyor. Hedef kilo ve tarih korunuyor.']],
+    commits: [
+      ['ccc5985', '2026-12-13 20:04', 'Kalori hedeflerini, aktiviteyi ve besin toplamlarını düzelt'],
+    ] },
 ];
