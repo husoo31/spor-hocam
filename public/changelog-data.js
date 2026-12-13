@@ -224,4 +224,11 @@ window.CHANGELOG = [
     commits: [
       ['584b37c', '2026-12-11 13:53', 'Diyete antrenmansız plan ve yönetici ayarı ekle'],
     ] },
+  { v: 'v0.36', d: '2026-12-13 19:44', title: 'Besin günlüğü ve güven etiketi', items: [
+      ['fix', 'Bugün ekranında kaynağı doğrulanmış besinlerde güven seviyesi doğru gösteriliyor. Etiket fotoğrafı ve porsiyon tahminleri ayrı değerlendiriliyor.'],
+      ['iyi', 'Diyet → Yediklerim bölümünde tükettiğin besini arayıp gramajını girebilirsin. Kalori ve makrolar kayıtlardan hesaplanıyor. Besin kaydı için diyet hedefi oluşturmak gerekmiyor.'],
+      ['iyi', 'Diyet otomatik menü oluşturmuyor. Seçtiğin hedef tarih ve tahmini varış tarihi ayrı alanlarda gösteriliyor.']],
+    commits: [
+      ['8fcd3ee', '2026-12-13 19:44', 'Diyet günlüğünü ve ana ekranda besin güvenini güncelle'],
+    ] },
 ];
