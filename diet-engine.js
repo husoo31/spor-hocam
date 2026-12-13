@@ -150,14 +150,14 @@ function targets(inputs, rules, kcal, direction) {
 }
 
 // The projection keeps the chosen pace within the limits recalculated for the projected weight.
-function forecast(inputs, startDay, weight, anchor, dailyBalance, direction) {
+function forecast(inputs, startDay, weight, anchor, intake, direction) {
   const points = [{ date: startDay, weight }];
   if (!direction) return { date: startDay, points };
   for (let day = 1; day <= 1095; day++) {
     const rules = bounds(inputs, weight, anchor, direction);
     const available = direction < 0 ? rules.tdee - rules.min : rules.max - rules.tdee;
-    const balance = Math.min(available, dailyBalance);
-    if (balance < 15) break;
+    const balance = Math.min(available, (intake - rules.tdee) * direction);
+    if (balance <= 0) break;
     weight += direction * balance / KCAL_PER_KG;
     if ((inputs.target - weight) * direction <= .05) {
       const date = dayAfter(startDay, day);
@@ -189,7 +189,7 @@ export function calculateDiet(inputs, today, options = {}) {
   checkWeight(inputs, weight);
   const rules = bounds(inputs, weight, anchor, direction);
   if (rules.blocked) expert('Hesaplanan asgari alımın üzerinde uygulanabilir bir kalori açığı bulunamadı.');
-  const project = intake => forecast(inputs, today, weight, anchor, (intake - rules.tdee) * direction, direction);
+  const project = intake => forecast(inputs, today, weight, anchor, intake, direction);
   const limit = direction < 0 ? rules.min : rules.max;
   const maintenance = clamp(Math.round(rules.tdee), rules.min, rules.max);
   const fastest = project(limit);

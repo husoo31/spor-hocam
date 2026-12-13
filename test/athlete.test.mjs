@@ -64,6 +64,12 @@ c = A.calorieAdjust({ ...T, weight: 90, target: 80, targetDate: '2026-11-14', go
 ok(c.capped && c.delta >= -750 && c.rate <= 0.9 + 1e-9, 'çok kısa tarihte açık güvenli sınırla (≤ %1/hafta ve ≤ %25 TDEE): ' + c.delta);
 c = A.calorieAdjust({ ...T, tdee: 2000, bmr: 1900, weight: 90, target: 80, targetDate: '2026-11-14' });
 ok(c.kcal === 1900, 'kalori bazal metabolizmanın altına inmez');
+c = A.calorieAdjust({ ...T, tdee: 2000, bmr: 1900.4, weight: 90, target: 80, targetDate: '2026-11-14' });
+ok(c.kcal === 1901 && c.delta === -99, 'kesirli BMR alt sınırı aşağı yuvarlanmaz');
+c = A.calorieAdjust({ ...T, tdee: 2500, weight: 90, target: 89, targetDate: '2027-10-14' });
+ok(c.delta === -21 && c.needed === 7/365, 'uzak hedef tarihi gereksiz büyük kalori açığı üretmez');
+c = A.calorieAdjust({ ...T, weight: 90, target: 89, targetDate: '2027-02-30' });
+ok(Number.isFinite(c.kcal) && c.needed === undefined, 'geçersiz tarih kalori sonucunu bozmaz');
 c = A.calorieAdjust({ ...T, weight: 90, target: 80, goal: 'cut' });
 ok(Math.abs(c.rate - 0.5625) < 0.01 && c.eta, 'tarih yoksa önerilen orta hız (%0,625/hafta ≈ 0,56 kg)');
 c = A.calorieAdjust({ ...T, weight: 80, target: 80.1, goal: 'cut' });

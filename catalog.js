@@ -8,7 +8,7 @@ import { Readable } from 'node:stream';
 import { DatabaseSync } from 'node:sqlite';
 import { norm } from './localfoods.js';
 import { plausibleMacros } from './refdb.js';
-import { energyCheck } from './public/nutrition.js';
+import { energyCheck, nutrientAmount } from './public/nutrition.js';
 
 export const OFF_CSV_URL = 'https://static.openfoodfacts.org/data/en.openfoodfacts.org.products.csv.gz';
 const FIELDS = ['kcal', 'protein', 'carbs', 'fat', 'sugar', 'fiber', 'sat', 'sodium'];
@@ -25,7 +25,7 @@ function createSchema(db) {
 }
 
 /* ------------------------------------------------------------------ kayıt dönüştürme */
-const numOf = v => { if (v === undefined || v === null || v === '') return null; const x = parseFloat(String(v).replace(',', '.')); return isFinite(x) && x >= 0 ? x : null; };
+const numOf = v => nutrientAmount(v) ?? null;
 const clean = s => String(s || '').replace(/\s+/g, ' ').trim();
 
 // Open Food Facts CSV satırı (başlık adıyla) → { rec } ya da { why } (neden elendi: code, country, name, kcal, macros1, macros2, implausible).

@@ -8,12 +8,32 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { createLocalFoods } from '../localfoods.js';
 import { createFoodProfiles } from '../foodprofiles.js';
-import { MACROS, energyCheck, portionNutrition, sumNutrition } from '../public/nutrition.js';
+import { MACROS, calorieBalance, carbsForEnergy, energyCheck, portionNutrition, sumNutrition, supplementNutrition, usesSeparateActivity } from '../public/nutrition.js';
 
 const root = new URL('../', import.meta.url);
 const lookup = createLocalFoods({file:new URL('../localdata/foods.json', import.meta.url).pathname});
 const names = ['çiğ basmati pirinç', 'pişmiş az yağlı kıyma'];
 const macros = values => MACROS.map(k => values[k]);
+
+test('aktivite payı kalan kaloriye ve harcamaya bir kez katılır',()=>{
+  const goals={kcal:2300,tdee:2750,bmr:1774};
+  assert.equal(usesSeparateActivity(goals,true),false);
+  assert.deepEqual(calorieBalance(1900,400,goals,false),{compared:1900,net:1500,left:400,expenditure:2750,deficit:850});
+  const sedentary={...goals,tdee:2129};
+  assert.equal(usesSeparateActivity(sedentary,false),true);
+  assert.deepEqual(calorieBalance(1900,400,sedentary,true),{compared:1500,net:1500,left:800,expenditure:2529,deficit:629});
+  assert.equal(usesSeparateActivity({...sedentary,burnBase:false},true),false);
+  assert.equal(usesSeparateActivity({...goals,burnBase:true}),true);
+  const carbs=carbsForEnergy(2029,146,56);
+  assert.equal(4*146+9*56+4*carbs,2029);
+});
+
+test('günlük toplamda doz ve ondalık hassasiyeti korunur',()=>{
+  const extra=supplementNutrition({a:{c:'1,5',n:{kcal:80,protein:12,carbs:8,fat:0}}, b:{c:-1,n:{kcal:500}}, c:null});
+  assert.deepEqual(extra,[{kcal:120,protein:18,carbs:12,fat:0}]);
+  assert.deepEqual(sumNutrition([{kcal:'100,25',protein:'5,125'},null,{kcal:'200 kcal',protein:-8},...extra],MACROS),
+    {kcal:220.25,protein:23.125,carbs:12,fat:0});
+});
 
 test('gramaj, hazırlama şekli, yağ oranı, marka ve enerji doğrulaması', () => {
   const read = text => lookup.estimate(text, {strict:true});

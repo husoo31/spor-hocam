@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { calculateDiet, dayAfter, dateMs, dietDeadline, dietInputs, DietError, reviewDiet, weekday } from './diet-engine.js';
-import { MACROS, nutrientValues, portionNutrition, quantity, sumNutrition } from './public/nutrition.js';
+import { MACROS, nutrientValues, portionNutrition, quantity, sumNutrition, supplementNutrition } from './public/nutrition.js';
 
 const DIET_NUTRIENTS = [...MACROS, 'fiber'];
 
@@ -110,12 +110,11 @@ export function createDietStore(db, profiles, readHealth, today) {
       for (const [date, day] of Object.entries(JSON.parse(String(row.data)).days || {})) {
         if (!Number.isFinite(dateMs(date)) || date < from || date > to || !day || typeof day !== 'object') continue;
         const meals = Array.isArray(day.meals) ? day.meals.filter(m => m && typeof m === 'object').map(nutrientValues) : [];
-        const supps = Object.values(day.sup || {}).reduce((sum, s) => sum + (value(s?.n?.kcal, 0, 10000) || 0) * (value(s?.c, 0, 100) || 0), 0);
-        const trackedNutrition = dietTotals(meals);
-        if (trackedNutrition?.kcal != null) trackedNutrition.kcal += supps;
+        const supps = supplementNutrition(day.sup).filter(s=>DIET_NUTRIENTS.some(key=>s[key]>0));
+        const trackedNutrition = dietTotals([...meals,...supps]);
         result[date] = {
           weight: value(day.weight, 25, 300),
-          kcal: meals.length ? sumNutrition(meals, ['kcal']).kcal + supps : null,
+          kcal: trackedNutrition?.kcal ?? null,
           trackedNutrition,
           steps: value(day.dietSteps, 0, 100000) ?? value(health[date]?.steps, 0, 100000),
           bodyFat: value(day.meas?.yag, 3, 65),
@@ -197,10 +196,12 @@ export function createDietStore(db, profiles, readHealth, today) {
       if (plan.calculation.direction && (plan.inputs.target - currentWeight) * plan.calculation.direction <= .2) {
         projection = {eta:now,earliest:now,points:[{date:now,weight:currentWeight}],feasible:true,reached:true};
       } else {
-        const {eta, earliest, points, feasible, bmr, tdee} = calculateDiet(plan.inputs, now, {
-          weight:currentWeight, anchor:plan.startWeight, kcal:plan.calculation.targets.average.kcal,
+        const savedIntake = plan.calculation.targets.average.kcal;
+        const {eta, earliest, points, feasible, bmr, tdee, targets} = calculateDiet(plan.inputs, now, {
+          weight:currentWeight, anchor:plan.startWeight, kcal:savedIntake,
         });
-        projection = {eta,earliest,points,feasible,bmr,tdee};
+        const sameIntake = targets.average.kcal === savedIntake;
+        projection = {eta:sameIntake?eta:null,earliest,points:sameIntake?points:[],feasible,bmr,tdee};
       }
     } catch (error) {
       if (!(error instanceof DietError)) throw error;

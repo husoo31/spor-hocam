@@ -1,6 +1,8 @@
 // Referans besin veritabanları: USDA FoodData Central (genel besinler) ve Open Food Facts (paketli ürünler).
 // Bu modül veri çeker, birimleri dönüştürür ve metne göre referans adayı sıralar.
 
+import { nutrientAmount } from './public/nutrition.js';
+
 const MONTH = 30 * 864e5;
 
 /* ------------------------------------------------------------------ birimler */
@@ -41,18 +43,18 @@ const USDA_OMEGA3 = [/^18:3 n-3/i, /^20:5 n-3/i, /^22:6 n-3/i, /^22:5 n-3/i, /^f
 
 export function mapUsdaNutrients(list) {
   const per100 = {};
-  let omega = 0, omegaTotal = null, kcalRank = 99;
+  let omega = 0, omegaTotal = null, kcalRank = 99, energyKj;
   for (const n of list || []) {
     const name = String(n.nutrientName || (n.nutrient && n.nutrient.name) || '');
     const unit = n.unitName || (n.nutrient && n.nutrient.unitName) || '';
     const id = n.nutrientId || (n.nutrient && n.nutrient.id);
-    const amount = n.value ?? n.amount;
-    if (amount === null || amount === undefined || amount === '') continue;
-    const val = Number(amount);
-    if (!isFinite(val) || val < 0) continue;
-    if (/^energy/i.test(name) && /^kcal$/i.test(unit)) {
-      const rank = id === 1008 ? 0 : id === 2047 ? 1 : id === 2048 ? 2 : 3;
-      if (rank < kcalRank) { kcalRank = rank; per100.kcal = val; }
+    const val = nutrientAmount(n.value ?? n.amount);
+    if (val === undefined) continue;
+    if (/^energy/i.test(name)) {
+      if (/^kcal$/i.test(unit)) {
+        const rank = +id === 1008 ? 0 : +id === 2047 ? 1 : +id === 2048 ? 2 : 3;
+        if (rank < kcalRank) { kcalRank = rank; per100.kcal = val; }
+      } else if (/^kj$/i.test(unit) && (+id === 1062 || energyKj === undefined)) energyKj = val;
       continue;
     }
     if (USDA_OMEGA3[4].test(name)) { omegaTotal = convert(val, unit, 'omega3'); continue; }
@@ -68,6 +70,7 @@ export function mapUsdaNutrients(list) {
   }
   const om = omegaTotal !== null ? omegaTotal : omega;
   if (om > 0) per100.omega3 = om;
+  if (per100.kcal === undefined && energyKj !== undefined) per100.kcal = energyKj / 4.184;
   // Enerji yoksa makrolardan Atwater ile türet (işaretlenir)
   let kcalDerived = false;
   if (per100.kcal === undefined && per100.protein !== undefined && per100.fat !== undefined && per100.carbs !== undefined) {
@@ -86,7 +89,7 @@ const OFF_FIELDS = {
 }; // vitamin A bilinçli olarak yok: Open Food Facts'te birimi (IU/RAE) karışık
 export function mapOffNutriments(nu) {
   const per100 = {};
-  const num = k => { const v = nu && nu[k]; const x = typeof v === 'string' ? parseFloat(v) : v; return typeof x === 'number' && isFinite(x) && x >= 0 ? x : null; };
+  const num = k => nutrientAmount(nu?.[k]) ?? null;
   let kcal = num('energy-kcal_100g');
   if (kcal === null) { const kj = num('energy-kj_100g') ?? num('energy_100g'); if (kj !== null) kcal = kj / 4.184; }
   if (kcal !== null) per100.kcal = kcal;

@@ -42,6 +42,10 @@ test('Mifflin, teorik tarih, uygulanabilir sınırlar, adaptasyon ve makro enerj
   const surplusOnLossPlan=calculateDiet(input,now,{kcal:b.ceiling});
   assert.ok(surplusOnLossPlan.expectedWeek>0);
   assert.equal(surplusOnLossPlan.eta,null);
+  const nearMaintenance=calculateDiet(input,now,{kcal:Math.floor(b.tdee)-40});
+  assert.ok(nearMaintenance.expectedWeek<0);
+  assert.equal(nearMaintenance.eta,null);
+  assert.ok(nearMaintenance.points.at(-1).weight>input.target);
   assert.equal(calc({target:82}).eta,now);
 });
 
@@ -178,11 +182,13 @@ test('HTTP: hesap yalıtımı, besin kaydı, yedekli geçiş, arşiv ve haftalı
     await change('pause',{revision:stale},409);
     await change('adjust',{kcal:1700},409);
     const historical=dayAfter(date,-17);
-    const tracker={days:{[historical]:{weight:83,dietSteps:8500},[date]:{weight:84,meals:[{v:2,kcal:1920}],lift:{ex:[{n:'Squat',s:[{w:85,r:6}]}]}}}};
+    const suppOnly=dayAfter(date,-15),supp={x:{c:2,n:{kcal:90,protein:15,carbs:3,fat:2,fiber:0}}};
+    const tracker={days:{[historical]:{weight:83,dietSteps:8500,meals:[{kcal:300,protein:10,carbs:38,fat:12,fiber:5}],sup:supp},
+      [suppOnly]:{sup:supp},[date]:{weight:84,meals:[{v:2,kcal:1920}],lift:{ex:[{n:'Squat',s:[{w:85,r:6}]}]}}}};
     const legacyMonth='m-'+historical.slice(0,7), todayMonth='m-'+date.slice(0,7);
     const healthDay=dayAfter(date,-16);
     await req('PUT','/docs/health',{data:{days:{[healthDay]:{steps:7600,kcal:200}}}});
-    for(const id of new Set([legacyMonth,todayMonth])){
+    for(const id of new Set([legacyMonth,todayMonth,'m-'+suppOnly.slice(0,7)])){
       const days=Object.fromEntries(Object.entries(tracker.days).filter(([d])=>'m-'+d.slice(0,7)===id));
       await req('PUT','/docs/'+id,{data:{days}});
     }
@@ -203,6 +209,8 @@ test('HTTP: hesap yalıtımı, besin kaydı, yedekli geçiş, arşiv ve haftalı
     assert.equal(state.plan.foods,undefined);
     assert.equal(state.currentDay.weight,84);
     assert.equal((await req('GET','/diet?day='+historical)).currentDay.steps,8500);
+    assert.deepEqual((await req('GET','/diet?day='+historical)).currentDay.intake,{kcal:480,protein:40,carbs:44,fat:16,fiber:5});
+    assert.deepEqual((await req('GET','/diet?day='+suppOnly)).currentDay.intake,{kcal:180,protein:30,carbs:6,fat:4,fiber:0});
     assert.equal((await req('GET','/diet?day='+healthDay)).currentDay.steps,7600);
     const updatedTracker={...tracker.days[date],weight:91,kcal:2600};
     const todayDoc=(await req('GET','/docs')).docs.find(x=>x.id===todayMonth).data;

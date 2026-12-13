@@ -46,6 +46,8 @@ ok(near(m.omega3, 0.04, 0.001), 'USDA: omega-3 = ALA + DHA toplamı');
 ok(m.b12 === 0.34, 'USDA: "Vitamin B-12, added" gerçek B12\'yi ezmedi');
 const fnd = mapUsdaNutrients([N(1003, 'Protein', 'G', 20), N(1004, 'Total lipid (fat)', 'G', 5), N(1005, 'Carbohydrate, by difference', 'G', 10)]);
 ok(fnd.kcalDerived && fnd.per100.kcal === Math.round(80 + 40 + 45), 'USDA: enerji yoksa makrolardan türetildi ve işaretlendi');
+const usdaKj = mapUsdaNutrients([N(1062, 'Energy', 'kJ', 418.4), N(1003, 'Protein', 'G', 10)]);
+ok(near(usdaKj.per100.kcal,100,1e-9) && !usdaKj.kcalDerived, 'USDA: kaynak kJ bildiriyorsa gerçek enerji kcal değerine çevrilir');
 
 /* ---- Open Food Facts: *_100g alanları gram cinsinden ---- */
 const o = mapOffNutriments({ 'energy-kcal_100g': 520, proteins_100g: 6, carbohydrates_100g: 60, fat_100g: 28, 'saturated-fat_100g': 10, sugars_100g: 40,
@@ -55,6 +57,8 @@ ok(near(o.sodium, 100) && near(o.calcium, 120) && near(o.iron, 1.8) && near(o.vi
 ok(near(o.vitD, 5) && near(o.b12, 2.4), 'OFF: gram → mcg dönüşümü (D, B12)');
 const o2 = mapOffNutriments({ 'energy-kj_100g': 836, proteins_100g: 1, carbohydrates_100g: 10, fat_100g: 2, salt_100g: 1.25 });
 ok(near(o2.kcal, 199.8, 0.5) && near(o2.sodium, 500, 1), 'OFF: kJ → kcal ve tuzdan sodyum');
+const comma = mapOffNutriments({'energy-kcal_100g':'86,5',proteins_100g:'5,75',carbohydrates_100g:'10oops',fat_100g:'1,50'});
+ok(comma.kcal===86.5 && comma.protein===5.75 && comma.fat===1.5 && comma.carbs===undefined, 'OFF: ondalık virgül korunur, bozuk sayı reddedilir');
 ok(mapOffNutriments({ 'vitamin-a_100g': 0.0008 }).vitA === undefined, 'OFF: A vitamini (birim belirsiz) bilerek alınmıyor');
 
 /* ---- eşleştirme ---- */

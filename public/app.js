@@ -1,5 +1,5 @@
 
-import { MACROS, applyMealNutrition, energyCheck, nutrientValues, plausibleProfile, portionNutrition, quantity, roundNutrition, scaleNutrition, sumNutrition } from './nutrition.js';
+import { MACROS, applyMealNutrition, calorieBalance, carbsForEnergy, energyCheck, nutrientValues, plausibleProfile, portionNutrition, quantity, roundNutrition, scaleNutrition, sumNutrition, supplementNutrition, usesSeparateActivity } from './nutrition.js';
 import { dietFoodPreview, dietView } from './diet-view.js';
 /* ---------- yardımcılar ---------- */
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -248,9 +248,7 @@ const hasData=d=>{const x=getDayRO(d);return (x.meals||[]).length>0||(x.water||[
 
 /* günlük toplamlar: yiyecek + takviye */
 function suppTotals(d){
-  const t={};NK.forEach(k=>t[k]=0);
-  Object.values(getDayRO(d).sup||{}).forEach(s=>NK.forEach(k=>t[k]+=num((s.n||{})[k])*num(s.c)));
-  return t;
+  return sumNutrition(supplementNutrition(getDayRO(d).sup),NK);
 }
 const foodTotals=d=>sumNutrition(getDayRO(d).meals||[],NK);
 function totals(d){const f=foodTotals(d),s=suppTotals(d);NK.forEach(k=>f[k]+=s[k]);return f}
@@ -273,20 +271,28 @@ function estimatedBmr(p,w,h,a){
   return {bmr:bmr||10*w+6.25*h-5*a+(p.sex==='m'?5:-161),fat:bmr?fat:null};
 }
 function calcGoals(){
-  const p=S.profile,w=num(p.weight),h=num(p.height),a=num(p.age);
-  if(!w||!h||!a)return false;
+  const p=S.profile,w=curWeight(),h=num(p.height),a=num(p.age),burnBase=!!S.prefs.burnBase;
+  const act=burnBase?BASE_ACT:num(p.act);
+  if(!(w>0&&h>0&&a>0&&act>=1))return false;
   const bmr=estimatedBmr(p,w,h,a).bmr;
-  const tdee=bmr*(S.prefs.burnBase?BASE_ACT:num(p.act));
+  if(!(bmr>0))return false;
+  const tdee=bmr*act;
   // hedef kilo (ve tarih) varsa kalori ona göre; yoksa seçili hedefe göre (yağ yak −%20, kas +300). Yön hedef kilodan gelir ve Hedef seçimini günceller.
-  const ca=window.ATH?ATH.calorieAdjust({weight:curWeight()||w,target:p.tw,targetDate:p.td,today:TODAY,tdee,bmr,goal:p.goal}):null;
+  const ca=window.ATH?ATH.calorieAdjust({weight:w,target:p.tw,targetDate:p.td,today:TODAY,tdee,bmr,goal:p.goal}):null;
   if(ca&&ca.target)p.goal=ca.dir;
   const adj=p.goal==='cut'?-Math.min(500,tdee*.2):p.goal==='bulk'?300:0;
-  const kcal=ca?ca.kcal:Math.max(tdee+adj,bmr);
-  const protein=w*(p.goal==='cut'?2:1.8);
-  const fat=kcal*.25/9;
-  const carbs=Math.max(0,(kcal-protein*4-fat*9)/4);
-  S.goals={kcal:r0(kcal),protein:r0(protein),carbs:r0(carbs),fat:r0(fat),tdee:r0(tdee),bmr:r0(bmr),water:r0(w*35/50)*50,auto:true};
+  const kcal=ca?ca.kcal:Math.max(r0(tdee+adj),Math.ceil(bmr));
+  const fat=r0(kcal*.25/9);
+  const protein=Math.min(r0(w*(p.goal==='cut'?2:1.8)),Math.floor(carbsForEnergy(kcal,0,fat)));
+  const carbs=carbsForEnergy(kcal,protein,fat);
+  S.goals={kcal,protein,carbs,fat,tdee:r0(tdee),bmr:r0(bmr),water:r0(w*35/50)*50,auto:true,burnBase};
   persist('core');return true;
+}
+function setCalorieGoal(kcal){
+  const goals=S.goals,carbs=carbsForEnergy(kcal,num(goals.protein),num(goals.fat));
+  if(carbs<0){toast('Bu hedef için önce protein veya yağ hedefini düzenle.');return false}
+  Object.assign(goals,{kcal,carbs,auto:false});
+  return true;
 }
 
 /* ---------- hesap sistemi (sunucu tabanlı) ---------- */
@@ -1680,7 +1686,11 @@ function goalCard(){
     if(Math.abs((S.goals.kcal||0)-c.kcal)>30){lines.push(`Şu anki hedefin ${S.goals.kcal||'–'} kcal.`);btns.push([c.kcal,'Günlük hedefimi '+c.kcal+' kcal yap'])}
     else lines.push('<span style="color:var(--fat)">✓ Günlük kalori hedefin bu hedef kiloya uygun.</span>');
   }
-  if(snap.real){const c2=mk(snap.real);if(Math.abs(c2.kcal-(S.goals.kcal||0))>60){lines.push(`Gerçek harcamana (~${r0(snap.real)} kcal, yediklerin ve kilo trendinden) göre önerilen: <b class="num">${c2.kcal} kcal</b>.`);btns.push([c2.kcal,'Gerçek harcamama göre '+c2.kcal+' kcal yap'])}}
+  const measuredBase=snap.real-(usesSeparateActivity(S.goals,S.prefs.burnBase===true)?snap.avgBurn:0);
+  if(snap.real&&measuredBase>=num(S.goals.bmr)){
+    const c2=mk(measuredBase);
+    if(Math.abs(c2.kcal-(S.goals.kcal||0))>60){lines.push(`Tahmini harcamana göre önerilen: <b class="num">${c2.kcal} kcal</b>.`);btns.push([c2.kcal,'Harcamama göre '+c2.kcal+' kcal yap'])}
+  }
   return h+lines.map(t=>`<p class="small" style="margin:8px 0 0">${t}</p>`).join('')+(btns.length?`<div class="btnrow" style="margin-top:10px">${btns.map(([k,l])=>`<button class="btn alt sm" data-a="applykcal" data-k="${k}">${l}</button>`).join('')}</div>`:'')+`<p class="note">Haftada vücut ağırlığının %0,5–0,75'i kadar kayıp (alırken %0,25–0,5) kas kaybını en aza indirir. Bu bir tahmindir; sağlık sorunun varsa uzmana danış.</p></div>`;
 }
 function measStatsCard(){
@@ -1872,7 +1882,9 @@ function sleepCard(d){
 function viewToday(){
   if(V.workoutMode)return viewWorkout();
   const g=S.goals,d=V.date,t=totals(d),st=suppTotals(d),day=getDayRO(d),meals=day.meals||[];
-  const burn=burnOf(d),bd=HB[d]||{},net=t.kcal-burn,left=g.kcal-net,over=left<0,deficit=g.tdee?g.tdee+burn-t.kcal:null,pct=g.kcal?Math.max(0,Math.min(100,Math.round(net/g.kcal*100))):0;
+  const burn=burnOf(d),bd=HB[d]||{},separate=usesSeparateActivity(g,S.prefs.burnBase===true);
+  const {compared,net,left,deficit,expenditure}=calorieBalance(t.kcal,burn,g,separate);
+  const over=left<0,pct=g.kcal?Math.max(0,Math.min(100,Math.round(compared/g.kcal*100))):0;
   // 0% mavi, hedefe yaklaştıkça sarı, %100'de kırmızı: halka doluluğu ve renk aynı veriyi anlatır.
   const ringColor=over?'var(--bad)':`hsl(${Math.round(210-pct*2.1)} 82% 52%)`;
   const todayPlan=planDay(d),todayKind=planKind(d);
@@ -1920,9 +1932,10 @@ function viewToday(){
           <span class="rp"><b class="num">${pct}</b><i>%</i></span>
         </div>
       </div>
-      <div class="bar"><i style="width:${Math.max(0,Math.min(100,net/g.kcal*100))}%;background:${over?'var(--bad)':'var(--kcal)'}"></i></div>
+      <div class="bar"><i style="width:${Math.max(0,Math.min(100,compared/g.kcal*100))}%;background:${over?'var(--bad)':'var(--kcal)'}"></i></div>
       <div class="row between small mut" style="margin-top:8px"><span>Yenen <b class="num" style="color:var(--ink)">${r0(t.kcal)}</b></span>${burn?`<span>Yakılan <b class="num" style="color:var(--ink)">−${r0(burn)}</b></span><span>Net <b class="num" style="color:var(--ink)">${r0(net)}</b></span>`:''}<span>Hedef <b class="num" style="color:var(--ink)">${g.kcal}</b></span></div>
-      <div style="margin-top:12px">${deficit!==null?`<span class="chip">${deficit>=0?'Kalori açığı':'Kalori fazlası'}: <b class="num">${Math.abs(r0(deficit))}</b> kcal <span class="mut">(harcama ~${r0(g.tdee+burn)})</span></span>`:''}${(()=>{const lbl=burn?`Yakılan ${r0(burn)} kcal · ${bd.src==='manual'?'elle':'Apple Sağlık'}${bd.steps?' · '+Number(bd.steps).toLocaleString('tr-TR')+' adım':''}`:'';
+      ${burn&&!separate?'<p class="small mut">Mevcut hedef hareket payını içeriyor.</p>':''}
+      <div style="margin-top:12px">${deficit!==null?`<span class="chip">${deficit>=0?'Kalori açığı':'Kalori fazlası'}: <b class="num">${Math.abs(r0(deficit))}</b> kcal <span class="mut">(harcama ~${r0(expenditure)})</span></span>`:''}${(()=>{const lbl=burn?`Yakılan ${r0(burn)} kcal · ${bd.src==='manual'?'elle':'Apple Sağlık'}${bd.steps?' · '+Number(bd.steps).toLocaleString('tr-TR')+' adım':''}`:'';
         // Sağlık bağlıyken bugün elle giriş yok (yalnızca Sağlık'tan çek); geçmiş günlerde kısayol kaçırdıysa elle girilebilir
         if(HS.enabled&&d===TODAY)return burn?`<span class="chip">🔥 ${lbl}</span>`:'';
         if(HS.enabled)return `<button class="chip" data-a="burnedit" aria-expanded="${!!V.burnEdit}">🔥 ${lbl||'Geçmiş gün için yakılan kalori ekle'}</button>`;
@@ -1969,7 +1982,7 @@ function viewToday(){
       <div class="row"><b class="grow">${esc(i.name)}</b><button class="ghost" data-a="pdel" data-ix="${ix}" aria-label="Çıkar">✕</button></div>
       <div class="mut small">${esc(i.qty)}</div>
       ${i.photo?`<div class="small mut">📸 Fotoğraftan tahmin${i.range?`: ${r0(i.range[0])}–${r0(i.range[1])} g aralığında`:''}. Tartıyla ya da ölçüyle doğrulayıp miktarı düzeltirsen değerler güncellenir.</div>`:''}
-      <div class="row" style="align-items:flex-end;margin-top:6px"><div style="width:96px"><label for="pg${ix}">Miktar (g/ml)</label><input id="pg${ix}" data-i="pg" data-ix="${ix}" inputmode="decimal" value="${esc(i.gramsInput??i.g)}" aria-invalid="${!!i.invalidGrams}"></div><div class="grow num" id="pvs-${ix}">${pvLine(i)}</div></div>
+      <div class="row" style="align-items:flex-end;margin-top:6px"><div style="width:96px"><label for="pg${ix}">Miktar (${['USDA','CoFID'].includes(i.basis)?'g':'g/ml'})</label><input id="pg${ix}" data-i="pg" data-ix="${ix}" inputmode="decimal" value="${esc(i.gramsInput??i.g)}" aria-invalid="${!!i.invalidGrams}"></div><div class="grow num" id="pvs-${ix}">${pvLine(i)}</div></div>
       <div style="margin-top:6px">${confChip(i.conf,i.basis)}<button class="chip" data-a="plib" data-ix="${ix}" ${i.saved?'disabled':''}>${i.saved?'⭐ kaydedildi':'⭐ Ürünlerime kaydet'}</button></div>
       ${i.ref?(i.useRef?`<div class="small" style="margin-top:6px">📚 <b>${esc(i.ref.source)}</b>: ${esc(i.ref.name)}${i.missing?` <span class="mut">· kaynağın vermediği besinler toplama katılmaz</span>`:''}</div>`
         :`<div class="small" style="margin-top:6px">📚 Aday: ${esc(i.ref.source)} · ${esc(i.ref.name)}. Ürün ve hazırlama şekli aynıysa seç. <button class="chip" data-a="palt" data-ix="${ix}">Referans değerini kullan</button></div>`):''}
@@ -1991,7 +2004,7 @@ function viewToday(){
         const ed=V.edit===m.ix;
         return `<div class="meal"><div class="grow"><div>${esc(m.name)}${m.conf==='düşük'?' <span title="Güven düşük">⚠</span>':''}</div><div class="mut small">${esc(m.qty||'')} · P ${nutrientText(m.protein)}g K ${nutrientText(m.carbs)}g Y ${nutrientText(m.fat)}g</div></div><b class="num">${m.kcal===undefined?'–':r0(num(m.kcal))}</b><button class="ghost" data-a="medit" data-ix="${m.ix}" aria-label="Düzenle">✎</button><button class="ghost" data-a="mdel" data-ix="${m.ix}" aria-label="Sil">✕</button></div>
         ${ed?`<form class="grid2" data-f="mupdate" style="padding:0 0 10px"><input type="hidden" name="ix" value="${m.ix}">
-          ${quantity(m.g)?`<label>Miktar (g/ml)<input name="g" inputmode="decimal" value="${esc(m.g)}" required></label>`:''}
+          ${quantity(m.g)?`<label>Miktar (${['USDA','CoFID'].includes(m.basis)?'g':'g/ml'})<input name="g" inputmode="decimal" value="${esc(m.g)}" required></label>`:''}
           ${m.foodId?`<div class="small mut">${esc(m.basis||'')}</div>`:MACROS.map(k=>`<label>${esc(LB[k][0])}<input name="${k}" inputmode="decimal" value="${esc(m[k]===undefined?'':r2(num(m[k])))}"></label>`).join('')}
           ${!m.foodId&&quantity(m.g)?`<button type="button" class="btn alt sm" data-a="mreference" data-ix="${m.ix}">Standart referansı kontrol et</button>`:''}
           <button class="btn sm" style="grid-column:1/-1">Kaydet</button></form>`:''}`;
@@ -2436,11 +2449,12 @@ function viewLifts(){
   return h;
 }
 function statsSnapshot(){
-  const rd=rangeData(28),lg=rd.filter(x=>x.logged);
-  const tr=trend(weightPts(28));
+  const lg=rangeData(29).slice(0,-1).filter(x=>x.logged);
+  const tr=trend(weightPts(29).filter(point=>point.d<TODAY));
   const avgIn=lg.length?lg.reduce((a,x)=>a+x.kcal,0)/lg.length:0;
+  const avgBurn=lg.length?lg.reduce((a,x)=>a+x.burn,0)/lg.length:0;
   const real=(tr&&lg.length>=10)?avgIn-tr.perDay*7700:null;
-  return {tr,real};
+  return {tr,real,avgBurn};
 }
 
 // Bugün tamamlanmamış olabileceği için karşılaştırma son 14 tamamlanmış günle yapılır.
@@ -2449,10 +2463,11 @@ function weeklyReviewData(){
   const days=rangeData(15).slice(0,14),old=days.slice(0,7),recent=days.slice(7),weights=a=>a.map(x=>num(getDayRO(x.d).weight)).filter(x=>x>=20&&x<=400);
   const pw=weights(old),cw=weights(recent),p=S.profile,age=num(p.age),height=num(p.height),logged=a=>a.filter(x=>x.logged),avg=(a,k)=>a.length?a.reduce((s,x)=>s+x[k],0)/a.length:null;
   if(age<18||!height||cw.length<3)return {incomplete:true};
-  const weight=cw.reduce((s,x)=>s+x,0)/cw.length,bmr=estimatedBmr(p,weight,height,age).bmr,tdee=bmr*(S.prefs.burnBase?BASE_ACT:num(p.act));
+  const burnBase=usesSeparateActivity(S.goals,S.prefs.burnBase===true);
+  const weight=cw.reduce((s,x)=>s+x,0)/cw.length,bmr=estimatedBmr(p,weight,height,age).bmr,tdee=bmr*(burnBase?BASE_ACT:num(p.act));
   const o=logged(old),n=logged(recent),review=ATH.weeklyCalorieReview({currentWeights:cw,previousWeights:pw,currentFoodDays:n.length,previousFoodDays:o.length,target:p.tw,currentKcal:S.goals.kcal,tdee,bmr,goal:p.goal});
   if(!review)return {incomplete:true};
-  return {...review,bmr:r0(bmr),tdee:r0(tdee),goal:num(p.tw),currentKcal:num(S.goals.kcal),oldCount:pw.length,recentCount:cw.length,oldFood:o.length,recentFood:n.length,
+  return {...review,burnBase,bmr:r0(bmr),tdee:r0(tdee),goal:num(p.tw),currentKcal:num(S.goals.kcal),oldCount:pw.length,recentCount:cw.length,oldFood:o.length,recentFood:n.length,
     oldKcal:r0(avg(o,'kcal')),recentKcal:r0(avg(n,'kcal')),oldNet:r0(o.reduce((s,x)=>s+x.kcal-x.burn,0)/o.length),recentNet:r0(n.reduce((s,x)=>s+x.kcal-x.burn,0)/n.length),
     dates:[old[0].d,old[6].d,recent[0].d,recent[6].d]};
 }
@@ -2477,12 +2492,14 @@ function viewStats(){
   let h=`<div class="seg" style="margin-bottom:12px">${[7,14,30].map(k=>`<button data-a="range" data-n="${k}" class="${V.range===k?'on':''}">${k} gün</button>`).join('')}</div>`;
   const wsum=weeklySummary(V.range);h+=wsum+readinessChart(V.range);
   h+=`<h2${wsum?'':' style="margin-top:0"'}>Beslenme</h2>`;
-  const defSum=g.tdee?lg.reduce((a,x)=>a+(g.tdee+x.burn-x.kcal),0):0;
-  const nb=lg.filter(x=>x.burn>0),anyBurn=rd.some(x=>x.burn>0);
+  const separate=usesSeparateActivity(g,S.prefs.burnBase===true);
+  const balance=x=>calorieBalance(x.kcal,x.burn,g,separate);
+  const defSum=lg.reduce((a,x)=>a+(balance(x).deficit??0),0);
+  const nb=lg.filter(x=>x.burn>0),anyBurn=separate&&rd.some(x=>x.burn>0);
   h+=`<div class="grid2"><div class="card"><div class="mut small">Ort. kalori</div><div class="num" style="font-size:30px;font-weight:700">${n?r0(avg('kcal')):'–'}</div><div class="mut small">${n} gün kayıtlı${nb.length?` · ort. yakılan ${r0(nb.reduce((a,x)=>a+x.burn,0)/nb.length)}`:''}</div></div>
   <div class="card"><div class="mut small">Ort. protein</div><div class="num" style="font-size:30px;font-weight:700">${n?r0(avg('protein')):'–'}<span class="mut small"> g</span></div><div class="mut small">${num(S.profile.weight)&&n?f1(avg('protein')/num(S.profile.weight))+' g/kg · ':''}hedef ${g.protein||'–'}</div></div></div>`;
   if(g.kcal&&n){
-    const okK=lg.filter(x=>Math.abs(x.kcal-x.burn-g.kcal)/g.kcal<=.1).length,okP=lg.filter(x=>x.protein>=g.protein*.9).length,under=lg.filter(x=>x.kcal-x.burn<=g.kcal).length;
+    const okK=lg.filter(x=>Math.abs(balance(x).left)/g.kcal<=.1).length,okP=lg.filter(x=>x.protein>=g.protein*.9).length,under=lg.filter(x=>balance(x).left>=0).length;
     h+=`<div class="card"><h3>Hedefe uyum</h3><div style="margin-top:8px"><span class="chip">Kalori hedefi ±%10: <b class="num">${okK}/${n}</b> gün</span><span class="chip">Protein hedefi (≥%90): <b class="num">${okP}/${n}</b> gün</span><span class="chip">Kalori altında: <b class="num">${under}/${n}</b> gün</span></div>
     ${g.tdee?`<div class="mut small" style="margin-top:6px">Toplam ${defSum>=0?'kalori açığı':'fazlası'}: <b class="num" style="color:var(--ink)">${Math.abs(r0(defSum)).toLocaleString('tr-TR')} kcal</b> ≈ ${(Math.abs(defSum)/7700).toFixed(2)} kg yağ eşdeğeri (kabaca)</div>`:''}</div>`;
     h+=proteinStatsCard(rd);
@@ -2491,7 +2508,7 @@ function viewStats(){
     const avgT=Object.fromEntries(NK.map(k=>[k,avg(k)])),sts=lg.map(x=>suppTotals(x.d)),avgS=Object.fromEntries(NK.map(k=>[k,sts.reduce((a,s)=>a+s[k],0)/n]));
     h+=`<div class="card"><h3>Ortalama vitamin ve mineraller (günlük)</h3>${nGroups(avgT,avgS)}<p class="note">Kayıt girdiğin günlerin ortalaması; takviyeler dahil. Eksik kayıt değerleri düşük gösterir.</p></div>`;
   }
-  h+=`<div class="card"><h3>Günlük kalori${anyBurn?' (yenen − yakılan)':''}</h3>${barChart(rd.map(x=>x.logged?Math.max(0,r0(x.kcal-x.burn)):0),rd.map(x=>dshort(x.d)),g.kcal,'var(--kcal)')}</div>`;
+  h+=`<div class="card"><h3>Günlük kalori${anyBurn?' (yenen − yakılan)':''}</h3>${barChart(rd.map(x=>x.logged?Math.max(0,r0(balance(x).compared)):0),rd.map(x=>dshort(x.d)),g.kcal,'var(--kcal)')}</div>`;
   h+=`<div class="card"><h3>Günlük protein</h3>${barChart(rd.map(x=>r0(x.protein)),rd.map(x=>dshort(x.d)),g.protein,'var(--pro)')}</div>`;
   if(n){
     const mt=MEAL_TYPES,ms={};mt.forEach(k=>ms[k]={k:0,p:0});
@@ -2655,10 +2672,10 @@ function setData(){
   return h;
 }
 function kcalFor(act){
-  const p=S.profile,w=num(p.weight),h=num(p.height),a=num(p.age);
+  const p=S.profile,w=curWeight(),h=num(p.height),a=num(p.age);
   if(!w||!h||!a)return null;
   const bmr=estimatedBmr(p,w,h,a).bmr,tdee=bmr*act;
-  if(window.ATH)return ATH.calorieAdjust({weight:curWeight()||w,target:p.tw,targetDate:p.td,today:TODAY,tdee,bmr,goal:p.goal}).kcal;
+  if(window.ATH)return ATH.calorieAdjust({weight:w,target:p.tw,targetDate:p.td,today:TODAY,tdee,bmr,goal:p.goal}).kcal;
   return r0(Math.max(tdee+(p.goal==='cut'?-Math.min(500,tdee*.2):p.goal==='bulk'?300:0),bmr));
 }
 function setHealth(){
@@ -2677,7 +2694,7 @@ function setHealth(){
     ${toggleRow('burnbase','Hedefi hareketsiz bazdan hesapla','Yakılan kalori ayrıca eklendiği için günlük aktiviteyi hedefe bir kez daha katmamak için önerilir.',!!S.prefs.burnBase)}
     <p class="small mut" style="margin:10px 0 0">${cur===null?'Önce Profil sekmesine yaş, boy ve kilonu gir.':S.prefs.burnBase
       ?`Hareketsiz bazla hedef ≈ <b class="num">${base}</b> kcal (şu an ${S.goals.kcal||cur}). Profil sekmesinde <b>Hedeflerimi hesapla</b>ya basınca uygulanır; elle değiştirdiğin hedefin ezilir. Yakılan kalori günlük bu hedefe eklenir.`
-      :`Şu anki aktivite düzeyin (×${S.profile.act}) hedefine zaten günlük hareket payı ekliyor. Yakılan kalori de eklenirse bir kısmı iki kez sayılır; açık seçersen hedef ≈ <b class="num">${base}</b> kcal olur.`}</p></div>
+      :`Profildeki aktivite düzeyi (×${S.profile.act}) hareket payını içerir. Bu modda yakılan kalori ayrıca gösterilir. Hareketsiz bazla yaklaşık hedef <b class="num">${base}</b> kcal.`}</p></div>
   <div class="card"><h3>Kısayol kurulumu (bir kez, 5 dk)</h3>
     <ol class="small" style="margin:8px 0 0;padding-left:20px;line-height:1.7">
       <li>iPhone'da <b>Kısayollar</b> → <b>Kısayollarım</b> → <b>+</b> ile yeni kısayol oluştur ve adını tam olarak <span class="num">${esc(SC_NAME)}</span> yap.</li>
@@ -2764,10 +2781,10 @@ const fmtTs=ts=>{if(!ts)return '—';const d=new Date(ts);return d.toLocaleDateS
 const fmtBytes=n=>n>=1048576?(n/1048576).toFixed(1).replace('.',',')+' MB':n>=1024?r0(n/1024)+' KB':n+' B';
 let AV=null;   // yönetici panelinde görüntülenen kullanıcının verisi (salt okunur kopya)
 function parseDocs(docs){
-  const o={profile:{},goals:{},supps:[],months:{},health:{days:{},last:null}};
+  const o={profile:{},goals:{},prefs:{burnBase:false},supps:[],months:{},health:{days:{},last:null}};
   (docs||[]).forEach(d=>{
     const data=d.data||{};
-    if(d.id==='core'){o.profile=data.profile||{};o.goals=data.goals||{};o.supps=data.supps||[]}
+    if(d.id==='core'){o.profile=data.profile||{};o.goals=data.goals||{};o.prefs=data.prefs||o.prefs;o.supps=data.supps||[]}
     else if(d.id==='health'){o.health={days:data.days||{},last:data.last||null}}
     else if(d.id.startsWith('m-')){
       const key=d.id.slice(2).split('.')[0],m=o.months[key]||(o.months[key]={days:{}});
@@ -2779,9 +2796,7 @@ function parseDocs(docs){
 const avDay=d=>((AV&&AV.months[d.slice(0,7)])||{days:{}}).days[d]||{meals:[]};
 const avBurn=d=>num(((((AV&&AV.health&&AV.health.days)||{})[d])||{}).kcal);
 function avTotals(d){
-  const day=avDay(d),t=sumNutrition(day.meals||[],NK),st={};
-  NK.forEach(k=>{st[k]=0});
-  Object.values(day.sup||{}).forEach(s=>NK.forEach(k=>st[k]+=num((s.n||{})[k])*num(s.c)));
+  const day=avDay(d),t=sumNutrition(day.meals,NK),st=sumNutrition(supplementNutrition(day.sup),NK);
   NK.forEach(k=>t[k]+=st[k]);
   const burn=avBurn(d);
   return {t,st,day,burn,net:t.kcal-burn};
@@ -2799,22 +2814,22 @@ function admDayView(){
   const d=V.adm.date,{t,st,day,burn,net}=avTotals(d),g=AV.goals||{},p=AV.profile||{},meals=day.meals||[];
   const ww=avWater(d),wgoal=g.water||(num(p.weight)?r0(num(p.weight)*35/50)*50:0);
   const bd=((AV.health&&AV.health.days)||{})[d]||{};
-  const left=g.kcal?g.kcal-net:0,over=left<0;
+  const {left,compared}=calorieBalance(t.kcal,burn,g,usesSeparateActivity(g,AV.prefs?.burnBase===true)),over=left<0;
   let h=`<div class="top"><button class="ghost" data-a="admday" data-n="-1" aria-label="Önceki gün">‹</button>
     <div class="d dp"><div>${dlabel(d)} <span class="mut" style="font-weight:400">▾</span></div><div class="mut small" style="font-weight:400">${dfull(d)}</div><input type="date" data-i="admdate" max="${TODAY}" value="${d}" aria-label="Tarih seç"></div>
     <button class="ghost" data-a="admday" data-n="1" aria-label="Sonraki gün" ${d>=TODAY?'disabled style="opacity:.3"':''}>›</button></div>`;
   if(!meals.length&&!ww&&!Object.keys(day.sup||{}).length&&!day.weight&&!burn)h+=`<div class="empty">${esc(u.username)} bu gün için kayıt girmemiş.</div>`;
   else{
     h+=`<div class="card"><div class="row between"><div><div class="mut small">Yenen</div><div class="num" style="font-size:34px;font-weight:700;line-height:1">${r0(t.kcal)}<span class="mut small"> kcal</span></div></div>
-      <div style="text-align:right" class="mut small">${g.kcal?`hedef ${g.kcal} kcal<br>${over?'<span style="color:var(--bad)">'+r0(net-g.kcal)+' fazla</span>':'kalan '+r0(left)}`:'hedef yok'}</div></div>
-      ${g.kcal?`<div class="bar"><i style="width:${Math.max(0,Math.min(100,net/g.kcal*100))}%;background:${over?'var(--bad)':'var(--kcal)'}"></i></div>`:''}
+      <div style="text-align:right" class="mut small">${g.kcal?`hedef ${g.kcal} kcal<br>${over?'<span style="color:var(--bad)">'+r0(-left)+' fazla</span>':'kalan '+r0(left)}`:'hedef yok'}</div></div>
+      ${g.kcal?`<div class="bar"><i style="width:${Math.max(0,Math.min(100,compared/g.kcal*100))}%;background:${over?'var(--bad)':'var(--kcal)'}"></i></div>`:''}
       <div class="row between small mut" style="margin-top:8px"><span>Yenen <b class="num" style="color:var(--ink)">${r0(t.kcal)}</b></span>${burn?`<span>Yakılan <b class="num" style="color:var(--ink)">−${r0(burn)}</b></span><span>Net <b class="num" style="color:var(--ink)">${r0(net)}</b></span>`:''}<span>Hedef <b class="num" style="color:var(--ink)">${g.kcal||'—'}</b></span></div>
       ${burn?`<div class="mut small" style="margin-top:6px">🔥 Yakılan ${r0(burn)} kcal${bd.src?` · ${bd.src==='manual'?'elle':'Apple Sağlık'}`:''}${bd.steps?' · '+Number(bd.steps).toLocaleString('tr-TR')+' adım':''}</div>`:''}
       <div class="grid3" style="margin-top:12px">${[['Protein',t.protein,g.protein,'var(--pro)'],['Karb.',t.carbs,g.carbs,'var(--carb)'],['Yağ',t.fat,g.fat,'var(--fat)']].map(([n,v,tg,c])=>`<div class="macro"><div class="mut small">${n}</div><div class="v num" style="font-size:20px">${r0(v)}<span class="mut small">${tg?' /'+tg:''}g</span></div>${tg?bar(v/tg*100,c):''}</div>`).join('')}</div>
       <div class="mut small" style="margin-top:10px">💧 ${(ww/1000).toFixed(2).replace('.',',')} L${wgoal?` / ${(wgoal/1000).toFixed(1).replace('.',',')} L`:''}${day.weight?` · ⚖ ${f1(day.weight)} kg`:''}</div></div>`;
     MEAL_TYPES.forEach(gn=>{
       const items=meals.filter(m=>m.type===gn);if(!items.length)return;
-      h+=`<div class="card"><div class="row between"><h3>${gn}</h3><span class="mut small num">${r0(items.reduce((a,m)=>a+num(m.kcal),0))} kcal</span></div>${items.map(m=>`<div class="meal"><div class="grow"><div>${esc(m.name)}${m.conf==='düşük'?' ⚠':''}</div><div class="mut small">${esc(m.qty||'')} · P ${nutrientText(m.protein)}g K ${nutrientText(m.carbs)}g Y ${nutrientText(m.fat)}g${m.basis?' · '+esc(m.basis):''}</div></div><b class="num">${m.kcal===undefined?'–':r0(num(m.kcal))}</b></div>`).join('')}</div>`;
+      h+=`<div class="card"><div class="row between"><h3>${gn}</h3><span class="mut small num">${r0(sumNutrition(items,['kcal']).kcal)} kcal</span></div>${items.map(m=>`<div class="meal"><div class="grow"><div>${esc(m.name)}${m.conf==='düşük'?' ⚠':''}</div><div class="mut small">${esc(m.qty||'')} · P ${nutrientText(m.protein)}g K ${nutrientText(m.carbs)}g Y ${nutrientText(m.fat)}g${m.basis?' · '+esc(m.basis):''}</div></div><b class="num">${m.kcal===undefined?'–':r0(num(m.kcal))}</b></div>`).join('')}</div>`;
     });
     const sups=Object.values(day.sup||{});
     if(sups.length)h+=`<div class="card"><h3>Takviyeler</h3>${sups.map(s=>`<div class="meal"><div class="grow">${esc(s.name)}</div><b class="num">${s.c} doz</b></div>`).join('')}</div>`;
@@ -3061,11 +3076,11 @@ const A={
   gtog(ds){V.og[ds.g]=!V.og[ds.g];render()},
   prec(){S.prefs.precise=!S.prefs.precise;persist('core');render()},
   calc(){if(!calcGoals()){alert('Yaş, boy ve kiloyu doldur.');return}render()},
-  applykcal(ds){const k=Math.round(+ds.k),g=S.goals;if(!(k>=1000&&k<=6000))return;g.kcal=k;g.carbs=Math.max(0,r0((k-num(g.protein)*4-num(g.fat)*9)/4));g.auto=false;persist('core');toast('Günlük kalori hedefin '+k+' kcal yapıldı (karbonhidrat buna göre ayarlandı).',true);render()},
+  applykcal(ds){const k=Math.round(+ds.k);if(!(k>=1000&&k<=6000)||!setCalorieGoal(k))return;persist('core');toast('Günlük kalori hedefin '+k+' kcal yapıldı (karbonhidrat buna göre ayarlandı).',true);render()},
   weeklyapply(){
     const x=weeklyReviewData();if(!x||x.incomplete||x.proposed===x.currentKcal||S.prefs.weeklyAppliedWeek===weeklyReviewWeek()){toast('Öneri artık geçerli değil; kayıtlarını kontrol et.');return}
-    S.goals.kcal=x.proposed;S.goals.carbs=Math.max(0,r0((x.proposed-num(S.goals.protein)*4-num(S.goals.fat)*9)/4));
-    S.goals.auto=false;S.goals.bmr=x.bmr;S.goals.tdee=x.tdee;S.prefs.weeklyAppliedWeek=weeklyReviewWeek();if(x.reached)S.profile.goal='keep';
+    if(!setCalorieGoal(x.proposed))return;
+    S.goals.bmr=x.bmr;S.goals.tdee=x.tdee;S.goals.burnBase=x.burnBase;S.prefs.weeklyAppliedWeek=weeklyReviewWeek();if(x.reached)S.profile.goal='keep';
     persist('core');V.weeklyReviewText='';V.weeklyReviewKey='';render();toast('Günlük hedefin '+x.proposed+' kcal olarak güncellendi.',true);
   },
   async weeklyreport(){

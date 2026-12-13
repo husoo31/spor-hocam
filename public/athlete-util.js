@@ -8,6 +8,16 @@
   const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
   const num = x => { const n = Number(String(x == null ? '' : x).replace(',', '.')); return isFinite(n) ? n : 0; };
   const r1 = x => Math.round(x * 10) / 10;
+  const DAY = 864e5;
+  function dayTime(day) {
+    if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return NaN;
+    const time = Date.parse(day + 'T00:00:00Z');
+    return Number.isFinite(time) && new Date(time).toISOString().slice(0,10) === day ? time : NaN;
+  }
+  function forecastDate(start, weeks) {
+    const date = new Date(dayTime(start) + Math.round(weeks * 7) * DAY);
+    return Number.isFinite(+date) ? date.toISOString().slice(0,10) : undefined;
+  }
   /* ---------- sabah kontrolü / hazır oluş ---------- */
   // alan: [ad, soru, yüksek iyi mi, ağırlık]
   const CHK = [
@@ -63,13 +73,14 @@
     if (pw !== null) {
       const right = (dir === 'loss' && pw < -0.05) || (dir === 'gain' && pw > 0.05);
       out.rate = pw; out.onTrack = right;
-      if (right) { out.weeks = Math.abs(diff) / Math.abs(pw); const d = new Date(today + 'T12:00:00'); d.setDate(d.getDate() + Math.round(out.weeks * 7)); out.eta = d.toISOString().slice(0, 10); }
+      if (right) { out.weeks = Math.abs(diff) / Math.abs(pw); out.eta = forecastDate(today,out.weeks); }
     }
-    if (targetDate && today && targetDate > today) {
-      const wk = (new Date(targetDate + 'T12:00:00') - new Date(today + 'T12:00:00')) / 864e5 / 7;
+    const days = (dayTime(targetDate) - dayTime(today)) / DAY;
+    if (days > 0) {
+      const wk = days / 7;
       out.neededRate = Math.abs(diff) / wk; out.neededPct = out.neededRate / cur * 100;
       out.aggressive = dir === 'loss' ? out.neededPct > 1 : out.neededPct > 0.6;
-    } else if (targetDate && today && targetDate <= today) out.pastDue = true;
+    } else if (days <= 0) out.pastDue = true;
     // önerilen haftalık hız: tarih varsa gereken (güvenli aralıkla sınırlı), yoksa aralığın ortası
     const chosen = out.neededRate ? clamp(out.neededRate, recLow, recHigh * 1.4) : (recLow + recHigh) / 2;
     out.chosenRate = chosen;
@@ -105,26 +116,26 @@
   }
   function calorieAdjust({ weight, target, targetDate, today, tdee, bmr, goal }) {
     weight = num(weight); target = num(target); tdee = num(tdee); bmr = num(bmr);
-    const floor = k => Math.round(Math.max(k, bmr));
+    const floor = k => Math.max(Math.round(k), Math.ceil(bmr));
     const hasT = weight > 0 && target > 0 && Math.abs(target - weight) >= 0.2;
     if (!hasT) {
       const d = goal === 'cut' ? -Math.min(500, tdee * 0.2) : goal === 'bulk' ? 300 : 0;
-      return { target: false, dir: goal || 'keep', delta: Math.round(d), rate: Math.abs(d) * 7 / 7700, kcal: floor(tdee + d) };
+      const kcal = floor(tdee + d);
+      return {target:false,dir:goal || 'keep',delta:kcal-Math.round(tdee),rate:Math.abs(kcal-tdee)*7/7700,kcal};
     }
     const diff = target - weight, loss = diff < 0, remaining = Math.abs(diff);
-    const minRate = weight * (loss ? 0.0025 : 0.0015), maxRate = weight * (loss ? 0.01 : 0.005), mid = weight * (loss ? 0.00625 : 0.00375);
+    const maxRate = weight * (loss ? 0.01 : 0.005), mid = weight * (loss ? 0.00625 : 0.00375);
+    const days = (dayTime(targetDate) - dayTime(today)) / DAY;
     let needed;
-    if (targetDate && today && targetDate > today) needed = remaining / ((new Date(targetDate + 'T12:00:00') - new Date(today + 'T12:00:00')) / 864e5 / 7);
-    let rate = needed !== undefined ? clamp(needed, minRate, maxRate) : mid;
-    let delta = rate * 7700 / 7;
-    delta = Math.min(delta, loss ? Math.min(tdee * 0.25, 1000) : tdee * 0.2);
-    let kcal = loss ? tdee - delta : tdee + delta;
-    if (loss && bmr > 0 && kcal < bmr) { kcal = bmr; delta = tdee - bmr; }
-    rate = delta * 7 / 7700;
-    const out = { target: true, dir: loss ? 'cut' : 'bulk', remaining, delta: Math.round(loss ? -delta : delta), rate, kcal: Math.round(kcal), weeks: rate > 0 ? remaining / rate : null };
-    if (out.weeks && today) { const d = new Date(today + 'T12:00:00'); d.setDate(d.getDate() + Math.round(out.weeks * 7)); out.eta = d.toISOString().slice(0, 10); }
+    if (days > 0) needed = remaining * 7 / days;
+    const desiredRate = needed !== undefined ? Math.min(needed, maxRate) : mid;
+    const delta = Math.min(desiredRate * 7700 / 7, loss ? Math.min(tdee * 0.25, 1000) : tdee * 0.2);
+    const kcal = floor(loss ? Math.ceil(tdee - delta) : Math.floor(tdee + delta));
+    const rate = Math.max(0,loss ? tdee - kcal : kcal - tdee)*7/7700;
+    const out = {target:true,dir:loss?'cut':'bulk',remaining,delta:kcal-Math.round(tdee),rate,kcal,weeks:rate>0?remaining/rate:null};
+    if (out.weeks) out.eta = forecastDate(today,out.weeks);
     if (needed !== undefined) { out.needed = needed; out.capped = needed > rate * 1.05; }
-    if (targetDate && today && targetDate <= today) out.pastDue = true;
+    if (days <= 0) out.pastDue = true;
     return out;
   }
 

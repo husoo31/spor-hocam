@@ -9,12 +9,17 @@ export function quantity(value) {
   return n > 0 && n <= 5000 ? n : null;
 }
 
+export function nutrientAmount(value) {
+  const n = typeof value === 'number' ? value :
+    typeof value === 'string' && /^\+?(?:\d+(?:[.,]\d*)?|[.,]\d+)(?:e[+-]?\d+)?$/i.test(value.trim())
+      ? Number(value.trim().replace(',', '.')) : NaN;
+  return Number.isFinite(n) && n >= 0 ? n : undefined;
+}
+
 export function nutrientValues(values) {
   return Object.fromEntries(NUTRIENTS.flatMap(key => {
-    const value = values?.[key];
-    if ((typeof value !== 'number' && typeof value !== 'string') || String(value).trim() === '') return [];
-    const n = Number(String(value).replace(',', '.'));
-    return Number.isFinite(n) && n >= 0 ? [[key, n]] : [];
+    const n = nutrientAmount(values?.[key]);
+    return n === undefined ? [] : [[key, n]];
   }));
 }
 
@@ -26,13 +31,37 @@ export const portionNutrition = (per100, grams) => scaleNutrition(per100, grams 
 
 export function sumNutrition(rows, keys = NUTRIENTS) {
   const total = Object.fromEntries(keys.map(key => [key, 0]));
-  for (const row of rows) {
+  for (const row of Array.isArray(rows) ? rows : []) {
     for (const key of keys) {
-      const value = typeof row[key] === 'number' ? row[key] : parseFloat(String(row[key] ?? '').replace(',', '.'));
-      if (Number.isFinite(value)) total[key] += value;
+      total[key] += nutrientAmount(row?.[key]) ?? 0;
     }
   }
   return total;
+}
+
+export function supplementNutrition(supplements) {
+  return Object.values(supplements || {}).flatMap(entry => {
+    const doses = nutrientAmount(entry?.c);
+    return doses ? [scaleNutrition(nutrientValues(entry.n), doses)] : [];
+  });
+}
+
+export const carbsForEnergy = (kcal, protein, fat) => (kcal - protein * 4 - fat * 9) / 4;
+
+export function usesSeparateActivity(goals, preference = false) {
+  if (typeof goals.burnBase === 'boolean') return goals.burnBase;
+  const bmr = nutrientAmount(goals.bmr), tdee = nutrientAmount(goals.tdee);
+  return bmr && tdee ? Math.abs(tdee - bmr * 1.2) <= 2 : preference;
+}
+
+export function calorieBalance(intake, burn, goals, separate) {
+  const activity = separate ? burn : 0;
+  const compared = intake - activity;
+  const tdee = nutrientAmount(goals.tdee);
+  return {
+    compared, net:intake - burn, left:(nutrientAmount(goals.kcal) ?? 0) - compared,
+    expenditure:tdee ? tdee + activity : null, deficit:tdee ? tdee - compared : null,
+  };
 }
 
 export function plausibleProfile(per100) {
