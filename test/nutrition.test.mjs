@@ -103,6 +103,23 @@ const foodRows = items => items.map(({per100,g,profile})=>({...portionNutrition(
 const read = input => lookup.estimate(input,{strict:true});
 const compared = [...MACROS,'chol','iron','vitD','choline'];
 
+test('500 g çiğ az yağlı kıyma farklı yazımlarda aynı USDA profiline çözülür',()=>{
+  for(const text of ['500 gr az yağlı çiğ kıyma','500gr. dana kıyması, az yağlı, çiğ',
+    '500 gr. kıyma az yağlı çiğ yedim','500 g kıyma çiğ %10 yağlı','500 g çiğ yüzde 10 yağlı dana kıymayı tükettim']){
+    const result=read(text);
+    assert.deepEqual([...result.issues,...result.remaining],[],text);
+    const [item]=result.items;
+    assert.equal(item.profile.id,'usda:174030:sr2018-v2');
+    assert.equal(item.inputGrams,500);
+    assert.deepEqual(macros(portionNutrition(item.per100,item.g)),[880,100,0,50]);
+  }
+  assert.equal(read('500 gr az yağlı pişmiş kıyma').items[0].profile.id,'usda:171794:sr2018-v2');
+  assert.equal(read('500 gr çiğ orta yağlı kıyma').items[0].profile.id,'usda:171796:sr2018-v2');
+  for(const input of ['500 g az yağlı çiğ kuzu kıyma','500 g çiğ %12 yağlı kıyma','500 g çiğ az yağlı kıyma köftesi']){
+    assert.equal(read(input).items.length,0,input);
+  }
+});
+
 test('USDA ve CoFID porsiyonları, birleşik öğünler ve ölçüler', () => {
   const cases = [
     ['3 yumurta beyazı',[99],[51.48,10.791,.7227,.1683,0,.0792,0,1.089]],

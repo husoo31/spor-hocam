@@ -183,10 +183,14 @@ export function parseSegments(text) {
 }
 // "2 su bardağı süt", "150 g tavuk göğsü", "yumurta 2 adet", "yarım muz", "iki buçuk dilim ekmek"
 export function parseItem(seg) {
-  let tk = seg.split(/\s+/).filter(Boolean).map(o => ({ o, n: norm(o) })).filter(t => t.n);
+  let tk = seg.split(/\s+/).filter(Boolean).map(o => {
+    const n = norm(o);
+    const bare = n.replace(/\.$/, '');
+    return {o, n:UNIT_MAP.has(bare) ? bare : n};
+  }).filter(t => t.n);
   let qty = null, unit = null, size = 1, count = null;
   // "150g", "250ml" gibi yapışık yazım
-  tk = tk.flatMap(t => { const m = t.n.match(/^(\d+(?:[.,]\d+)?)(g|gr|kg|ml|l|lt)$/); return m ? [{ o: m[1], n: m[1] }, { o: m[2], n: m[2] }] : [t]; });
+  tk = tk.flatMap(t => { const m = t.n.match(/^(\d+(?:[.,]\d+)?)(g|gr|gram|kg|ml|l|lt)\.?$/); return m ? [{ o: m[1], n: m[1] }, { o: m[2], n: m[2] }] : [t]; });
   const weights = tk.flatMap((t,i) => parseNumber(t.n) !== null && UNIT_MAP.get(tk[i + 1]?.n)?.k === 'g' && !VOLUME_UNITS.has(tk[i + 1].n) ? [i] : []);
   const mass = weights[0] ?? -1;
   if (mass >= 0) {
@@ -224,6 +228,8 @@ const wholeEgg = /^(?:(?:tam|butun|cig|haslanmis|pismis|kizarmis|sahanda) )*yumu
 const eggPartName = /\byumurta(?:nin)? (?:aki|beyazi|sarisi|beyazlari|sarilari)/;
 const eggComponentName = /^(?:(?:cig|haslanmis|pismis|kizarmis|sahanda) )?(?:yumurta(?:nin)? )?(sari(?:si|lari)?|beyaz(?:i|lari)?|ak(?:i)?)$/;
 const variableCheese = /\b(?:yarim yagli (?:taze )?kasar|koy peyniri)\b/;
+const groundMeat = /\bkiyma(?:si|yi)?\b/;
+const beefQualifier = /^(?:cig|pismis|(?:az |orta |%\d+ |\d+% |yuzde \d+ )?yagli)$/;
 const hasWeight = item => item.unit?.k === 'g' && !VOLUME_UNITS.has(item.unit.key);
 const explicitGrams = item => hasWeight(item) ? quantity(item.qty * item.unit.f) : null;
 const eggCookingNames = {cig:'çiğ', haslanmis:'haşlanmış', pismis:'pişmiş', kizarmis:'kızarmış', sahanda:'sahanda'};
@@ -238,7 +244,14 @@ function eggPartItem(item, cooking) {
 }
 
 function estimateSegments(text) {
-  const segments = parseSegments(text).map(text => ({text, item:parseItem(text)}));
+  const phrases = [];
+  for (const phrase of parseSegments(text)) {
+    const previous = phrases.at(-1);
+    if (previous && groundMeat.test(norm(previous)) && beefQualifier.test(norm(phrase).replace(/\.$/, ''))) {
+      phrases[phrases.length - 1] = `${previous.replace(/\.$/, '')} ${phrase.replace(/\.$/, '')}`;
+    } else phrases.push(phrase);
+  }
+  const segments = phrases.map(text => ({text, item:parseItem(text)}));
   const egg = segments.find(({item}) => wholeEgg.test(item.name) || eggPartName.test(item.name));
   const bareCount = segments.filter(({item}) => bareEggPart.test(item.name)).length;
   return segments.flatMap(segment => {
@@ -316,12 +329,16 @@ const BEEF_VARIANTS = [
   [25, 174037, 174040],
   [30, 168652, 169473],
 ];
+const beefKey = text => text.replace(/\s+(?:yedim|tukettim)$/, '')
+  .replace(/\bkiyma(?:si|yi)\b/g, 'kiyma')
+  .replace(/\byuzde\s+(\d+)\b|\b(\d+)%/g, (_, before, after) => `%${before || after}`)
+  .split(' ').sort().join(' ');
 const USDA_URL = 'https://fdc.nal.usda.gov/food-details/';
 const exactAliases = new Map(ALIASES.flatMap(a => a.k.map(key => [norm(key), a])));
 const approximateNames = new Set(['suzme yogurt', 'kasar', 'kashar', 'lor', 'kofte', 'pide', 'lavas', 'kuru fasulye']);
 
 export function createLocalFoods({ file, verifiedFile = path.join(path.dirname(file), 'verified-foods.json'), updatesFile = path.join(path.dirname(file), 'usda-nutrient-updates.json') }) {
-  let db = null, byDesc, byId, profiles, exactProfiles, updates;
+  let db = null, byDesc, byId, profiles, exactProfiles, beefProfiles, updates;
   function load() {
     if (db) return db;
     const j = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -329,6 +346,7 @@ export function createLocalFoods({ file, verifiedFile = path.join(path.dirname(f
     updates = JSON.parse(fs.readFileSync(updatesFile, 'utf8'));
     for (const f of j.foods) f.lc = f.d.toLowerCase();
     profiles = JSON.parse(fs.readFileSync(verifiedFile, 'utf8'));
+    beefProfiles = new Map();
     for (const [percent, raw, cooked, category] of BEEF_VARIANTS) {
       for (const [state, fdcId] of [['çiğ', raw], ['pişmiş', cooked]]) {
         const aliases = [];
@@ -339,7 +357,9 @@ export function createLocalFoods({ file, verifiedFile = path.join(path.dirname(f
           }
         }
         const prep = state === 'çiğ' ? state : 'tavada kavrulmuş';
-        profiles.push({...usdaProfile(byId.get(String(fdcId))), name: `Dana kıyma, %${percent} yağlı çiğ üründen, ${prep}`, aliases});
+        const profile = {...usdaProfile(byId.get(String(fdcId))), name: `Dana kıyma, %${percent} yağlı çiğ üründen, ${prep}`, aliases};
+        profiles.push(profile);
+        for (const alias of aliases) beefProfiles.set(beefKey(norm(alias)), profile);
       }
     }
     exactProfiles = new Map(profiles.flatMap(p => p.aliases.map(name => [norm(name), p])));
@@ -392,9 +412,10 @@ export function createLocalFoods({ file, verifiedFile = path.join(path.dirname(f
 
   function match(name, strict) {
     const key = norm(name).replace(/^[.,\s]+|[.,\s]+$/g, '');
-    const profile = exactProfiles.get(key);
+    const isGroundMeat = groundMeat.test(key);
+    const profile = exactProfiles.get(key) || (isGroundMeat && beefProfiles.get(beefKey(key)));
     if (profile) return {profile, alias: profile.pieceGrams ? {p:profile.pieceGrams, u:{adet:profile.pieceGrams}, note:'Adet gramajı USDA’nın kabuksuz yumurta porsiyonundan tahmin edildi'} : {p: 100}};
-    if (variableCheese.test(key) || /\bbasmati\b/.test(key) || (/\bkiyma\b/.test(key) && /\b(cig|pismis|yagli|yagsiz|kavrulmus)\b|%/.test(key))) return {};
+    if (variableCheese.test(key) || /\bbasmati\b/.test(key) || (isGroundMeat && /\b(cig|pismis|yagli|yagsiz|kavrulmus)\b|%/.test(key))) return {};
     const exactOnly = strict || /\b(?:yumurta(?:nin)?|cig|pismis|haslanmis|kizarmis|kizartilmis)\b/.test(key);
     const alias = exactOnly ? exactAliases.get(key) : aliasMatch(key)?.alias;
     if (!alias || (strict && approximateNames.has(key))) return {};
@@ -464,6 +485,7 @@ export function createLocalFoods({ file, verifiedFile = path.join(path.dirname(f
       if (how) notes.push(how + '.');
       if (alias.note) notes.push(alias.note + '.');
       items.push({ name: shown, qty: [it.qty === null ? '' : String(it.qty), it.unit ? unitLabel(it.unit) : (it.qty === null ? '' : 'adet')].filter(Boolean).join(' '),
+        inputGrams: explicitGrams(it),
         g, conf: strict ? (how || alias.note ? 'orta' : 'yüksek') : 'düşük', basis: 'veri tabanı', note: notes.join(' '), search: null, brand: null, barcode: null,
         per100: {...profile.per100}, src: {id: food?.id || profile.id, name: profile.name},
         profile: strict || match(it.name, true).profile?.id === profile.id ? profile : null });

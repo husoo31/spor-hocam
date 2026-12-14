@@ -3119,16 +3119,17 @@ const A={
     let txt=dr.rest;
     if((!txt&&!imgs.length&&!dr.items.length)||V.busy)return;
     const resolved=dr.items.map(toPreviewFood),notes=[];
-    let pending=[];
+    let pending=[], typedReferences=[];
     V.busy=true;V.err='';V.busyMsg='Hesaplanıyor…';render();
     try{
       if(txt&&!labelImgs.length){
         const local=await api('/offline-estimate',{method:'POST',body:{text:txt,strict:true}});
         if(local.issues?.length)throw {message:local.issues.join(' ')};
         pending=local.remaining;
-        if(!mealImgs.length||local.components){
+        const completeText=local.items.length&&!pending.length&&local.items.every(item=>item.inputGrams&&item.profile);
+        if(!mealImgs.length||local.components||completeText){
           if(local.components&&mealImgs.length&&pending.length)throw {message:'Yumurta bileşenlerini ayrı hesaplamak için bu girdide kalan besinlerin miktarını da yaz.'};
-          if(local.components&&mealImgs.length)imgs.length=0;
+          if(mealImgs.length)imgs.length=0;
           resolved.push(...local.items.map(toPreviewFood));
           let labelDraft;
           pending=pending.filter(item=>{
@@ -3139,7 +3140,7 @@ const A={
           });
           txt=pending.map(item=>item.text).join(', ');
           if(!txt&&!resolved.length&&labelDraft){V.err=notes.join(' ');V.manualFood=labelDraft}
-        }
+        }else typedReferences=local.items.filter(item=>item.inputGrams&&item.profile);
       }
       if(txt||imgs.length){
         const opts={modelTier:mealImgs.length?'complex':'default'};
@@ -3160,6 +3161,15 @@ const A={
           }
         }
 
+        if(typedReferences.length){
+          const matches=(item,typed)=>item.ref?.id===typed.profile.id||foodNameKey(item.name)===foodNameKey(typed.name);
+          items=items.map(item=>{
+            const expected=typedReferences.filter(typed=>matches(item,typed));
+            if(expected.length!==1||items.filter(other=>matches(other,expected[0])).length!==1)return item;
+            return {...expected[0],useRef:true};
+          });
+        }
+
         const need=items.map((item,ix)=>ix).filter(ix=>!items[ix].useRef);
         if(S.prefs.precise&&!labelImgs.length&&need.length){
           try{
@@ -3177,7 +3187,7 @@ const A={
         }
         resolved.push(...items.map(item=>{
           const recorded=pending.find(input=>foodNameKey(input.name)===foodNameKey(item.name))||(pending.length===1&&items.length===1?pending[0]:null);
-          if(recorded?.g)item={...item,g:recorded.g};
+          if(recorded?.g&&!item.inputGrams)item={...item,g:recorded.g};
           if(item.useRef)return toPreviewFood(item);
           const label=labelImgs.length&&item.basis==='etiket';
           const photo=!label&&(mealImgs.length||item.basis==='fotoğraf');

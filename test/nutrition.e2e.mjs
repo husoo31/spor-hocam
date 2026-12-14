@@ -24,7 +24,7 @@ async function stop(child){
   await ended;
 }
 
-test('Chromium: bileşenler, günlük analiz ve kalıcı geçmiş düzeltmesi', {timeout:65000}, async()=>{
+test('Chromium: bileşenler, geçmiş düzeltmesi ve yemek fotoğrafında USDA eşlemesi', {timeout:85000}, async()=>{
   const dir=await mkdtemp(join(tmpdir(),'spor-nutrition-browser-'));
   const root=new URL('../',import.meta.url);
   const app=spawn(process.execPath,['--disable-warning=ExperimentalWarning','server.js'],{
@@ -74,19 +74,21 @@ test('Chromium: bileşenler, günlük analiz ve kalıcı geçmiş düzeltmesi', 
       else reply.resolve(msg.result);
     });
     const js=async expression=>{
-      const {result,exceptionDetails}=await send('Runtime.evaluate',{expression,returnByValue:true});
+      const {result,exceptionDetails}=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});
       if(exceptionDetails)throw new Error(result.description);
       return result.value;
     };
     const value=selector=>js(`document.querySelector(${JSON.stringify(selector)})?.value`);
     const click=selector=>js(`document.querySelector(${JSON.stringify(selector)})?.click()`);
     const ready=()=>until(()=>js('!!document.querySelector(\'[data-i="food"]\')'));
+    const fill=text=>js(`{const el=document.querySelector('[data-i="food"]');el.value=${JSON.stringify(text)};el.dispatchEvent(new Event('input',{bubbles:true}));}`);
     await send('Page.enable');
+    await send('Page.addScriptToEvaluateOnNewDocument',{source:"Object.defineProperty(navigator,'mediaDevices',{value:undefined})"});
     const equals=cookie.indexOf('=');
     await send('Network.setCookie',{url:base,name:cookie.slice(0,equals),value:cookie.slice(equals+1)});
     await send('Page.navigate',{url:base});
     await ready();
-    await js(`{const el=document.querySelector('[data-i="food"]');el.value=${JSON.stringify(input)};el.dispatchEvent(new Event('input',{bubbles:true}));}`);
+    await fill(input);
     await click('[data-a="analyze"]');
     await until(()=>value('#pg1'));
     assert.deepEqual(await Promise.all([value('#pg0'),value('#pg1')]),['51','66']);
@@ -121,6 +123,54 @@ test('Chromium: bileşenler, günlük analiz ve kalıcı geçmiş düzeltmesi', 
     await until(async()=> (await readDay(yesterday))?.meals[0].kcal===279);
     assert.deepEqual((await readDay(yesterday)).meals,[legacy]);
     assert.deepEqual((await readDay(today)).meals,saved);
+
+    await click('[data-a="day"][data-n="1"]');
+    await js(`{
+      const fetchReal=window.fetch.bind(window);
+      window.foodAiPrompts=[];
+      window.fetch=(url,options)=>{
+        if(url!=='/api/ai')return fetchReal(url,options);
+        const {prompt}=JSON.parse(options.body);
+        window.foodAiPrompts.push(prompt);
+        const beef={name:'az yağlı çiğ kıyma',g:300,basis:'tahmin',per100:{kcal:190,protein:18,carbs:0,fat:13}};
+        const other={name:'menemen',g:150,basis:'tahmin',per100:{kcal:100,protein:5,carbs:2,fat:8}};
+        return Promise.resolve(Response.json({json:{items:prompt.startsWith('Sen bağımsız')?[other]:[beef,other]}}));
+      };
+    }`);
+    await fill('500 gr az yağlı çiğ kıyma');
+    await click('[data-a="analyze"]');
+    await until(()=>js(`document.querySelector('.pv')?.innerText.includes('güven: yüksek · USDA')`));
+    assert.equal(await value('#pg0'),'500');
+    assert.equal(await js("document.querySelector('#pvs-0').innerText.split(' kcal')[0]"),'880');
+    await click('[data-a="pcancel"]');
+
+    await js(`(async()=>{
+      const blob=await (await fetch('/icon-192.png')).blob();
+      const input=document.querySelector('[data-i="fimg"][data-kind="meal"]');
+      const files=new DataTransfer();
+      files.items.add(new File([blob],'meal.png',{type:blob.type}));
+      input.files=files.files;
+      input.dispatchEvent(new Event('change',{bubbles:true}));
+    })()`);
+    await until(()=>js(`!!document.querySelector('img[alt="Yemek fotoğrafı 1"]')`));
+    await fill('500gr. dana kıyması, az yağlı, çiğ');
+    await click('[data-a="analyze"]');
+    await until(()=>js(`document.querySelector('.pv')?.innerText.includes('güven: yüksek · USDA')`));
+    assert.equal(await js('window.foodAiPrompts.length'),0);
+    assert.equal(await value('#pg0'),'500');
+    assert.equal(await js("document.querySelector('#pvs-0').innerText.split(' kcal')[0]"),'880');
+    await click('[data-a="pcancel"]');
+
+    await fill('500 gr az yağlı çiğ kıyma ve 150 g menemen');
+    await click('[data-a="analyze"]');
+    await until(()=>value('#pg1'));
+    assert.deepEqual(await Promise.all([value('#pg0'),value('#pg1')]),['500','150']);
+    assert.equal(await js(`document.querySelector('.pv').innerText.includes('güven: yüksek · USDA')`),true);
+    assert.equal(await js("document.querySelector('#pvs-0').innerText.split(' kcal')[0]"),'880');
+    assert.equal(await js(`window.foodAiPrompts[1]?.split('Asistanın JSON').at(-1).includes('kıyma')`),false);
+    await click('[data-a="padd"]');
+    const beef=await until(async()=> (await readDay(today))?.meals?.find(item=>item.foodId==='usda:174030:sr2018-v2'));
+    assert.deepEqual([beef.g,beef.kcal,beef.basis],[500,880,'USDA']);
   }finally{
     socket?.close();
     await stop(chrome);
