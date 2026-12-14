@@ -171,6 +171,21 @@ test('Chromium: bileşenler, geçmiş düzeltmesi ve yemek fotoğrafında USDA e
     await click('[data-a="padd"]');
     const beef=await until(async()=> (await readDay(today))?.meals?.find(item=>item.foodId==='usda:174030:sr2018-v2'));
     assert.deepEqual([beef.g,beef.kcal,beef.basis],[500,880,'USDA']);
+
+    const aiCalls=await js('window.foodAiPrompts.length');
+    await fill('3 yumurta beyazı 100 gram çiğ pirinç 500 gram çiğ tavuk');
+    await click('[data-a="analyze"]');
+    await until(()=>value('#pg2'));
+    assert.deepEqual(await Promise.all([value('#pg0'),value('#pg1'),value('#pg2')]),['99','100','500']);
+    assert.equal(await js('window.foodAiPrompts.length'),aiCalls);
+    assert.match(await js("document.querySelector('#pvt').innerText"),/1011 kcal/);
+    await click('[data-a="pcancel"]');
+    await fill('180–200 g yumurta, 100 g çiğ patates');
+    await click('[data-a="analyze"]');
+    await until(()=>value('#pg0'));
+    assert.equal(await value('#pg0'),'100');
+    assert.match(await js("document.body.innerText"),/180–200 g yumurta.*birden fazla miktar/);
+    assert.equal(await js('window.foodAiPrompts.length'),aiCalls);
   }finally{
     socket?.close();
     await stop(chrome);

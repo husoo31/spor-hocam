@@ -120,6 +120,32 @@ test('500 g çiğ az yağlı kıyma farklı yazımlarda aynı USDA profiline ç�
   }
 });
 
+test('adetli ve gramajlı besinler ayırıcı olmadan tek öğünde hesaplanır',()=>{
+  const texts = [
+    '3 yumurta beyazı 100 gram çiğ pirinç 500 gram çiğ tavuk',
+    '3 yumurta beyazı 100 gram çiğ pirinç\n500 gram çiğ tavuk',
+    '3 yumurta beyazı, 100 gram çiğ pirinç, 500 gram çiğ tavuk',
+  ];
+  for(const text of texts){
+    const {items,issues,remaining}=read(text);
+    assert.deepEqual([...issues,...remaining],[],text);
+    assert.deepEqual(items.map(item=>[item.g,item.profile.id]),[
+      [99,'usda:172183:sr2018-v2'],[100,'usda:168877:sr2018-v2'],[500,'usda:171052:sr2018-v2'],
+    ]);
+    assert.equal(roundNutrition(sumNutrition(foodRows(items)).kcal,2),1011.48);
+  }
+  for(const text of ['500 g çiğ az yağlı kıyma 200 g çiğ patates','çiğ az yağlı kıyma 500 g çiğ patates 200 g','500 g çiğ az yağlı kıyma / 200 g çiğ patates']){
+    const {items,issues}=read(text);
+    assert.deepEqual(issues,[]);
+    assert.deepEqual(items.map(item=>item.g),[500,200]);
+  }
+  assert.equal(read('3 yumurta beyazı 100 gram').items[0].g,100);
+  assert.deepEqual(read('100g patates 1/2g zeytinyağı').items.map(item=>item.g),[100,0.5]);
+  const partial=read('180–200 g yumurta, 100 g çiğ patates');
+  assert.equal(partial.items[0].g,100);
+  assert.match(partial.issues[0],/180–200 g yumurta/);
+});
+
 test('USDA ve CoFID porsiyonları, birleşik öğünler ve ölçüler', () => {
   const cases = [
     ['3 yumurta beyazı',[99],[51.48,10.791,.7227,.1683,0,.0792,0,1.089]],

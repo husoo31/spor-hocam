@@ -56,6 +56,7 @@ export const ALIASES = [
   // --- et, tavuk, balık
   { k: ['tavuk gogsu', 'tavuk', 'firinda tavuk gogsu'], q: '=Chicken, broilers or fryers, breast, meat only, cooked, roasted', u: { porsiyon: 150 }, p: 150 },
   { k: ['izgara tavuk', 'izgara tavuk gogsu'], q: '=Chicken, broiler or fryers, breast, skinless, boneless, meat only, cooked, grilled', u: { porsiyon: 150 }, p: 150 },
+  { k: ['cig tavuk', 'cig tavuk eti'], q: '=Chicken, broilers or fryers, meat only, raw', p: 150, note: 'Parça belirtilmediği için USDA’nın çiğ, derisiz tavuk eti ortalaması kullanıldı' },
   { k: ['cig tavuk gogsu'], q: '=Chicken, broiler or fryers, breast, skinless, boneless, meat only, raw', p: 150 },
   { k: ['tavuk but', 'tavuk baget'], q: '=Chicken, broilers or fryers, thigh, meat only, cooked, roasted', u: { adet: 116 }, p: 116 },
   { k: ['dana kiyma', 'kiyma'], q: '=Beef, ground, unspecified fat content, cooked', p: 100 },
@@ -190,7 +191,7 @@ export function parseItem(seg) {
   }).filter(t => t.n);
   let qty = null, unit = null, size = 1, count = null;
   // "150g", "250ml" gibi yapışık yazım
-  tk = tk.flatMap(t => { const m = t.n.match(/^(\d+(?:[.,]\d+)?)(g|gr|gram|kg|ml|l|lt)\.?$/); return m ? [{ o: m[1], n: m[1] }, { o: m[2], n: m[2] }] : [t]; });
+  tk = tk.flatMap(t => { const m = t.n.match(/^(\d+(?:[.,/]\d+)?)(g|gr|gram|kg|kilo|kilogram|ml|l|lt)\.?$/); return m ? [{ o: m[1], n: m[1] }, { o: m[2], n: m[2] }] : [t]; });
   const weights = tk.flatMap((t,i) => parseNumber(t.n) !== null && UNIT_MAP.get(tk[i + 1]?.n)?.k === 'g' && !VOLUME_UNITS.has(tk[i + 1].n) ? [i] : []);
   const mass = weights[0] ?? -1;
   if (mass >= 0) {
@@ -218,8 +219,8 @@ export function parseItem(seg) {
     }
   }
   tk = tk.filter((t,i) => { if (SIZE[t.n] !== undefined && tk[i + 1]?.n !== 'yagli') { size = SIZE[t.n]; return false; } return !['boy', 'kadar', 'yaklasik', 'civari'].includes(t.n); });
-  const ambiguous = weights.length > 1 || /^\s*\d+(?:[.,]\d+)?\s*[-–]\s*\d/.test(seg) ||
-    /\d\s*[-–]\s*\d+(?:[.,]\d+)?\s*(?:g|gr|gram|kg|adet|tane)\b/iu.test(seg);
+  const ambiguous = weights.length > 1 || /^\s*\d+(?:[.,]\d+)?\s*[-–—]\s*\d/.test(seg) ||
+    /\d\s*[-–—]\s*\d+(?:[.,]\d+)?\s*(?:g|gr|gram|kg|adet|tane)\b/iu.test(seg);
   return { qty, unit, size, count, ambiguous, name: tk.map(t => t.n).join(' '), shown: tk.map(t => t.o).join(' ').replace(/[()]/g, '').trim() };
 }
 
@@ -243,9 +244,35 @@ function eggPartItem(item, cooking) {
   return {...item, text, name:norm(name), shown:name};
 }
 
+function splitWeightedFoods(phrase) {
+  if (phrase.includes('(') || phrase.includes(')')) return [phrase];
+  const weights = [...phrase.matchAll(/(?<![\p{L}\d.,%/–—−-])\d+(?:(?:[.,/]\d+)|(?:\s*[-–—]\s*\d+(?:[.,]\d+)?))?\s*(?:kilogram|gram|kilo|kg|gr|g)(?![\p{L}\d])\.?/giu)];
+  if (!weights.length) return [phrase];
+  const last = weights.at(-1), end = last.index + last[0].length;
+  const lead = phrase.slice(0, weights[0].index).trim();
+  const leadingItem = parseItem(lead);
+  const countedLead = leadingItem.qty !== null && leadingItem.name && end < phrase.length;
+  let boundaries;
+  if (countedLead || !lead || norm(lead) === 'yaklasik') {
+    boundaries = weights.slice(countedLead ? 0 : 1).map(weight => weight.index);
+  } else if (end === phrase.length) {
+    boundaries = weights.slice(0, -1).map(weight => weight.index + weight[0].length);
+  } else return [phrase];
+  if (!boundaries.length) return [phrase];
+  const edges = [0, ...boundaries, phrase.length];
+  const pieces = edges.slice(0, -1).map((from, i) => phrase.slice(from, edges[i+1]).trim()
+    .replace(/^[\/–—-]\s+|\s+[\/–—-]$/g, '').trim());
+  const valid = pieces.every((piece, index) => {
+    const item = parseItem(piece);
+    return (hasWeight(item) || (index === 0 && countedLead)) && !item.ambiguous &&
+      /[a-z]/.test(item.name) && !beefQualifier.test(item.name);
+  });
+  return valid ? pieces : [phrase];
+}
+
 function estimateSegments(text) {
   const phrases = [];
-  for (const phrase of parseSegments(text)) {
+  for (const phrase of parseSegments(text).flatMap(splitWeightedFoods)) {
     const previous = phrases.at(-1);
     if (previous && groundMeat.test(norm(previous)) && beefQualifier.test(norm(phrase).replace(/\.$/, ''))) {
       phrases[phrases.length - 1] = `${previous.replace(/\.$/, '')} ${phrase.replace(/\.$/, '')}`;
@@ -453,8 +480,12 @@ export function createLocalFoods({ file, verifiedFile = path.join(path.dirname(f
     const segments = estimateSegments(text);
     for (const {text:seg, item:it, component, issue} of segments) {
       if (issue) { issues.push(issue); continue; }
-      if (it.ambiguous || (hasWeight(it) && it.qty !== null && !explicitGrams(it))) {
-        issues.push('Her besin için 0 ile 5.000 g arasında tek bir gramaj veya tek bir porsiyon miktarı yaz.');
+      if (it.ambiguous) {
+        issues.push(`“${seg}” içinde birden fazla miktar veya aralık var. Tek besinse kesin miktarı yaz. Birden fazla besinse virgülle ayır.`);
+        continue;
+      }
+      if (hasWeight(it) && it.qty !== null && !explicitGrams(it)) {
+        issues.push(`“${seg}” için gramaj 0'dan büyük ve en fazla 5.000 g olmalı.`);
         continue;
       }
       if (!it.name) continue;

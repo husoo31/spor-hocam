@@ -3124,7 +3124,11 @@ const A={
     try{
       if(txt&&!labelImgs.length){
         const local=await api('/offline-estimate',{method:'POST',body:{text:txt,strict:true}});
-        if(local.issues?.length)throw {message:local.issues.join(' ')};
+        if(local.issues?.length){
+          resolved.push(...local.items.map(toPreviewFood));
+          txt=local.remaining.map(item=>item.text).join(', ');
+          throw {message:local.issues.join(' ')};
+        }
         pending=local.remaining;
         const completeText=local.items.length&&!pending.length&&local.items.every(item=>item.inputGrams&&item.profile);
         if(!mealImgs.length||local.components||completeText){
