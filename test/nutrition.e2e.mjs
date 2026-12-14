@@ -186,6 +186,21 @@ test('Chromium: bileşenler, geçmiş düzeltmesi ve yemek fotoğrafında USDA e
     assert.equal(await value('#pg0'),'100');
     assert.match(await js("document.body.innerText"),/180–200 g yumurta.*birden fazla miktar/);
     assert.equal(await js('window.foodAiPrompts.length'),aiCalls);
+
+    await click('[data-a="pcancel"]');
+    await fill('160 gram kaymaksız yoğurt');
+    await click('[data-a="analyze"]');
+    await until(()=>value('#pg0'));
+    assert.equal(await value('#pg0'),'160');
+    assert.match(await js("document.querySelector('.pv').innerText"),/güven: orta · USDA/);
+    assert.match(await js("document.querySelector('.pv').innerText"),/Yogurt, plain, low fat/);
+    assert.equal(await js(`!!document.querySelector('.pv [data-a="palt"]')`),false);
+    assert.equal(await js('window.foodAiPrompts.length'),aiCalls);
+    await click('[data-a="padd"]');
+    const yogurt=await until(async()=> (await readDay(today))?.meals?.find(item=>item.foodId==='usda:170886:sr2018-v2'));
+    assert.equal(yogurt.g,160);
+    assert.equal(yogurt.basis,'USDA');
+    assert.ok(Math.abs(yogurt.kcal-100.8)<.00001);
   }finally{
     socket?.close();
     await stop(chrome);

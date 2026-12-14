@@ -141,6 +141,17 @@ try {
   ok(r.j.results[0].ref.accepted && /^usda:/.test(r.j.results[0].ref.id) && hits.usda === before.usda, 'bilinen yerel kayıt USDA sorgusuna ihtiyaç duymadı');
   r = await call('POST', '/api/lookup', { items: [{ ix: 0, name: 'tavuk', search: 'chicken breast cooked roasted', ai: { kcal: 120, protein: 22, carbs: 0, fat: 2.6 } }] });
   ok(r.j.results[0].ref.id === 'usda:171477:sr2018-v2' && r.j.results[0].ref.accepted && hits.usda === before.usda, 'bilinen yerel kayıt değişken tahmine göre değiştirilmedi');
+  r = await call('POST', '/api/lookup', {items:[
+    {ix:0,name:'Kaymaksız yoğurt',search:'yogurt plain low fat',inferred:true},
+    {ix:1,name:'Tavuk',search:'chicken breast raw',inferred:true},
+    {ix:2,name:'Chicken, broilers or fryers, breast, meat only, raw',search:'chicken breast raw',inferred:true},
+    {ix:3,name:'Baklava',search:'cake white prepared',inferred:true},
+  ]});
+  const automatic=r.j.results.map(item=>item.ref);
+  ok(automatic[0].id==='usda:170886:sr2018-v2' && automatic[0].accepted && /yağ oranı/i.test(automatic[0].note), 'kaymaksız yoğurdun yerel referansı otomatik kullanılır ve varsayım açıklanır');
+  ok(!automatic[1].accepted, 'pişmiş ve çiğ arasındaki çelişkide referans aday kalır');
+  ok(automatic[2].profile.id==='usda:100:fdc-v2' && automatic[2].accepted, 'USDA aramasında benzersiz tam ad eşleşmesi otomatik kullanılır');
+  ok(!automatic[3].accepted, 'modelin arama terimi tek başına ürünün kimliğini doğrulamaz');
 
   r = await call('GET', '/api/barcode/8690000000017');
   ok(r.s === 200 && r.j.product.name === 'Çikolatalı Gofret' && r.j.product.brand === 'Ülker' && r.j.product.servingG === 36 && r.j.product.per100.kcal === 520, 'barkod: ürün adı, marka, porsiyon (36 g) ve değerler');

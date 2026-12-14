@@ -1058,7 +1058,7 @@ function toPreviewFood(i){
   const photo=i.basis==='fotoğraf';
   const refConfidence=['USDA','CoFID'].includes(ref?.source)?'yüksek':'orta';
   let conf=(useRef?(i.profile&&i.conf)||refConfidence:i.conf)||'orta';
-  if(conf==='yüksek'&&(photo||!parsedGrams||energy?.flagged))conf='orta';
+  if(conf==='yüksek'&&(photo||i.inferredReference||!parsedGrams||energy?.flagged))conf='orta';
   const basis=useRef?ref.source:(i.basis||'tahmin');
   return {name:String(i.name),qty:String(i.qty||''),g,range,photo,conf,basis,note:String(i.note||''),flags,per100,
     invalidGrams:!parsedGrams,gramsInput:parsedGrams?undefined:String(i.g??''),
@@ -1067,7 +1067,9 @@ function toPreviewFood(i){
 }
 function withRef(item,result){
   const ref=result?.ref?.profile;
-  return ref?{...item,ref,useRef:result.ref.accepted}:item;
+  if(!ref)return item;
+  const useRef=!!result.ref.accepted;
+  return {...item,ref,useRef,...(useRef&&{inferredReference:true,note:result.ref.note||''})};
 }
 function barcodeItem(p){
   const name=[p.brand,p.name].filter(Boolean).join(' ')||'Ürün '+p.id;
@@ -3192,7 +3194,7 @@ const A={
         resolved.push(...items.map(item=>{
           const recorded=pending.find(input=>foodNameKey(input.name)===foodNameKey(item.name))||(pending.length===1&&items.length===1?pending[0]:null);
           if(recorded?.g&&!item.inputGrams)item={...item,g:recorded.g};
-          if(item.useRef)return toPreviewFood(item);
+          if(item.useRef)return toPreviewFood(mealImgs.length&&!item.inputGrams&&!recorded?.g?{...item,basis:'fotoğraf'}:item);
           const label=labelImgs.length&&item.basis==='etiket';
           const photo=!label&&(mealImgs.length||item.basis==='fotoğraf');
           const per100=nutrientValues(item.per100);

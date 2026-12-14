@@ -103,6 +103,25 @@ const foodRows = items => items.map(({per100,g,profile})=>({...portionNutrition(
 const read = input => lookup.estimate(input,{strict:true});
 const compared = [...MACROS,'chol','iron','vitD','choline'];
 
+test('kaymaksız yoğurt referansı otomatik bulunur ve yağ oranı belirtilen çeşitler ayrılır',()=>{
+  const variants=[
+    ['kaymaksız yoğurt','usda:170886:sr2018-v2',100.8,'orta'],
+    ['az yağlı yoğurt','usda:170886:sr2018-v2',100.8,'yüksek'],
+    ['tam yağlı kaymaksız yoğurt','usda:171284:sr2018-v2',97.6,'yüksek'],
+    ['yağsız kaymaksız yoğurt','usda:170887:sr2018-v2',89.6,'yüksek'],
+  ];
+  for(const [name,id,kcal,confidence] of variants){
+    const {items,remaining}=read(`160 gram ${name}`);
+    assert.deepEqual(remaining,[]);
+    assert.equal(items[0].profile.id,id);
+    assert.equal(items[0].inputGrams,160);
+    assert.equal(roundNutrition(portionNutrition(items[0].per100,160).kcal,2),kcal);
+    assert.equal(items[0].conf,confidence);
+  }
+  assert.match(read('160 g kaymaksız yoğurt').items[0].note,/yağ oranı ürüne göre değişebilir/i);
+  assert.equal(read('160 g Marka A kaymaksız yoğurt').items.length,0);
+});
+
 test('500 g çiğ az yağlı kıyma farklı yazımlarda aynı USDA profiline çözülür',()=>{
   for(const text of ['500 gr az yağlı çiğ kıyma','500gr. dana kıyması, az yağlı, çiğ',
     '500 gr. kıyma az yağlı çiğ yedim','500 g kıyma çiğ %10 yağlı','500 g çiğ yüzde 10 yağlı dana kıymayı tükettim']){

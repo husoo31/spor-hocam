@@ -44,8 +44,10 @@ export const ALIASES = [
   { k: ['yumurta'], q: '=Egg, whole, cooked, hard-boiled', u: { adet: 50 }, p: 50, note: 'yumurtanın pişirilme şekli belirtilmedi, haşlanmış varsayıldı' },
   { k: ['yagsiz sut'], q: '=Milk, nonfat, fluid, with added vitamin A and vitamin D (fat free or skim)', u: { bardak: 245 }, p: 200 },
   { k: ['sut'], q: '=Milk, whole, 3.25% milkfat, with added vitamin D', u: { bardak: 244 }, p: 200 },
-  { k: ['suzme yogurt', 'sade yogurt', 'yogurt'], q: '=Yogurt, plain, whole milk', u: { bardak: 245, kase: 200, ykasik: 15 }, p: 170 },
-  { k: ['yagsiz yogurt'], q: '=Yogurt, plain, skim milk', u: { bardak: 245, kase: 200 }, p: 170 },
+  { k: ['suzme yogurt', 'sade yogurt', 'yogurt', 'tam yagli yogurt', 'tam yagli kaymaksiz yogurt', 'kaymaksiz tam yagli yogurt'], q: '=Yogurt, plain, whole milk', u: { bardak: 245, kase: 200, ykasik: 15 }, p: 170 },
+  { k: ['az yagli yogurt', 'az yagli kaymaksiz yogurt', 'kaymaksiz az yagli yogurt'], q: '=Yogurt, plain, low fat', u: { bardak: 245, kase: 200, ykasik: 15 }, p: 170 },
+  { k: ['kaymaksiz yogurt', 'sade kaymaksiz yogurt', 'kaymaksiz sade yogurt'], q: '=Yogurt, plain, low fat', u: { bardak: 245, kase: 200, ykasik: 15 }, p: 170, note: 'Yağ oranı belirtilmediği için USDA sade az yağlı yoğurt ortalaması kullanıldı. Kaymaksız yoğurdun yağ oranı ürüne göre değişebilir' },
+  { k: ['yagsiz yogurt', 'yagsiz kaymaksiz yogurt', 'kaymaksiz yagsiz yogurt'], q: '=Yogurt, plain, skim milk', u: { bardak: 245, kase: 200 }, p: 170 },
   { k: ['beyaz peynir'], q: '=Cheese, feta', u: { dilim: 30, adet: 30 }, p: 40 },
   { k: ['kasar', 'kashar'], q: '=Cheese, provolone', u: { dilim: 20, adet: 20 }, p: 30 },
   { k: ['cheddar', 'cedar peyniri'], q: '=Cheese, cheddar, sharp, sliced', u: { dilim: 20 }, p: 30 },
@@ -451,7 +453,10 @@ export function createLocalFoods({ file, verifiedFile = path.join(path.dirname(f
   }
   function resolveName(name) {
     load();
-    return match(name, true).profile || null;
+    const {profile,alias} = match(name, true);
+    if (!profile) return null;
+    const sourceId = /^usda:(\d+):/.exec(profile.id)?.[1];
+    return {...profile,note:alias.note,referenceName:byId.get(sourceId)?.d || profile.name};
   }
   function profileById(id) {
     load();

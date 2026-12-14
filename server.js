@@ -984,6 +984,9 @@ async function handleStatus(req, res) {
   return send(res, 200, { ...(await statusRun), chain });
 }
 
+const referenceWords = name => String(name??'').normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}]+/gu)||[];
+const referenceNameKey = name => referenceWords(name).sort().join(' ');
+
 async function handleLookup(req, res, user) {
   const body = await readBody(req, 200000);
   const items = Array.isArray(body.items) ? body.items.slice(0, 8) : [];
@@ -993,7 +996,7 @@ async function handleLookup(req, res, user) {
   for (const it of items) {
     if (!it || typeof it !== 'object') continue;
     const barcode = String(it.barcode || '').replace(/\D/g, '');
-    let found = null, why = null;
+    let found = null, why = null, exact = false;
     try {
       if (barcode.length >= 8 && barcode.length <= 14) {
         const prod = await ref.offBarcode(barcode);
@@ -1003,13 +1006,19 @@ async function handleLookup(req, res, user) {
       const local = !found && !barcode && !it.brand && localFoods.resolveName(it.name);
       const profile = local && foodProfiles.remember(local);
       if (profile) {
-        out.push({ix:it.ix, ref:{...profile, profile, accepted:it.inferred !== true}, why:null});
+        const terms = referenceWords(it.search).filter(word=>!STOP.has(word));
+        const referenceTerms = new Set(referenceWords(local.referenceName));
+        const accepted = it.inferred !== true || terms.every(word=>referenceTerms.has(word));
+        out.push({ix:it.ix, ref:{...profile, profile, accepted, note:local.note}, why:null});
         continue;
       }
       if (!found && !barcode && !it.brand && it.search && ref.usdaEnabled()) {
         const cands = await ref.usdaCandidates(String(it.search));
         const toks = String(it.search).toLowerCase().split(/[^a-z]+/).filter(t => t.length > 2 && !STOP.has(t));
-        found = pickBest(cands, toks);
+        const name = referenceNameKey(it.name);
+        const sameName = name ? cands.filter(candidate=>referenceNameKey(candidate.name)===name) : [];
+        exact = sameName.length === 1;
+        found = exact ? sameName[0] : pickBest(cands, toks);
         if (!found) why = 'no_match';
       } else if (!found && !barcode && it.brand && offSearches < 2) {
         offSearches++;
@@ -1021,7 +1030,7 @@ async function handleLookup(req, res, user) {
     } catch (e) { why = 'unavailable'; console.error('[ref]', e.message); }
     if (found) {
       const profile = foodProfiles.reference(found);
-      found = {...found, profile, per100:profile?.per100 || found.per100, accepted:!!(profile && barcode)};
+      found = {...found, profile, per100:profile?.per100 || found.per100, accepted:!!(profile && (barcode || exact))};
     }
     out.push({ ix: it.ix, ref: found, why });
   }
