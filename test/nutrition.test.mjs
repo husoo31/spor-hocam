@@ -103,6 +103,26 @@ const foodRows = items => items.map(({per100,g,profile})=>({...portionNutrition(
 const read = input => lookup.estimate(input,{strict:true});
 const compared = [...MACROS,'chol','iron','vitD','choline'];
 
+test('öğündeki çiğ basmati, pişmiş tavuk ve tuz kayıtları kaynakla hesaplanır',()=>{
+  const input='15 g zeytin yağı, 200 g basmati pirinci (çiğ), 600 g tavuk göğsü (pişmiş), 90 g yumurta beyazı, 2 g tuz';
+  const {items,remaining,issues}=read(input);
+  assert.deepEqual([...remaining,...issues],[]);
+  const [oil,rice,chicken,white,salt]=foodRows(items);
+  assert.deepEqual([oil,rice,chicken,white,salt].map(row=>roundNutrition(row.kcal,2)),[132.6,702,990,46.8,0]);
+  assert.equal(roundNutrition(salt.sodium,2),775.16);
+  const inline=read(input.replaceAll(',',''));
+  assert.deepEqual([...inline.remaining,...inline.issues],[]);
+  assert.deepEqual(inline.items.map(item=>[item.g,item.profile.id]),items.map(item=>[item.g,item.profile.id]));
+  const withParts=read('100 g haşlanmış yumurta (40 g sarı + 60 g beyaz) 200 g çiğ basmati pirinç');
+  assert.deepEqual([...withParts.remaining,...withParts.issues],[]);
+  assert.deepEqual(withParts.items.map(item=>item.g),[40,60,200]);
+  assert.equal(read('200 g beyaz basmati pirinci, çiğ').items[0].profile.id,items[1].profile.id);
+  assert.notEqual(read('600 g tavuk göğsü (çiğ)').items[0].profile.id,items[2].profile.id);
+  assert.match(items[2].note,/Pişirme yöntemi belirtilmediği/);
+  assert.match(read('tuz').issues[0],/gramajı veya ölçüyü/);
+  for(const name of ['200 g basmati pirinci','11 g tandır lavaş','100 g lor peyniri'])assert.equal(read(name).items.length,0,name);
+});
+
 test('kaymaksız yoğurt referansı otomatik bulunur ve yağ oranı belirtilen çeşitler ayrılır',()=>{
   const variants=[
     ['kaymaksız yoğurt','usda:170886:sr2018-v2',100.8,'orta'],

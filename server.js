@@ -1008,6 +1008,7 @@ async function handleLookup(req, res, user) {
       if (profile) {
         const terms = referenceWords(it.search).filter(word=>!STOP.has(word));
         const referenceTerms = new Set(referenceWords(local.referenceName));
+        if (['boiled','roasted','fried','grilled','steamed','stewed','poached'].some(word=>referenceTerms.has(word))) referenceTerms.add('cooked');
         const accepted = it.inferred !== true || terms.every(word=>referenceTerms.has(word));
         out.push({ix:it.ix, ref:{...profile, profile, accepted, note:local.note}, why:null});
         continue;

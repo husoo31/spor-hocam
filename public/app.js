@@ -988,7 +988,9 @@ const nSummary=n=>`P ${nutrientText(n.protein)} · K ${nutrientText(n.carbs)} ·
 
 /* ---------- yemek hesaplama: istemler ---------- */
 const foodNameKey=s=>String(s??'').trim().toLocaleLowerCase('tr').replace(/\s+/g,' ');
+const mealEvidence=meal=>meal.nutritionEvidence||nutritionEvidence(meal.basis,meal.foodId);
 const canCorrectMeal=meal=>!meal.nutritionCorrectionId&&quantity(meal.g)&&(!meal.foodId||String(meal.foodId).endsWith(':sr2018')||/\([^)]*(?:sarı|beyaz|akı)/iu.test(meal.name));
+const lookupMealText=text=>api('/offline-estimate',{method:'POST',body:{text,strict:true}});
 function savedFoodPreview(item){
   if(item.hasQuantity&&!item.g)return null;
   const matches=S.lib.filter(x=>foodNameKey(x.name)===foodNameKey(item.name));
@@ -1082,6 +1084,24 @@ function mealFromPreview(item,type){
     nutritionTrace:item.nutritionTrace,nutritionPartial:item.nutritionPartial};
   if(item.foodId)meal.foodId=item.foodId;
   return applyMealNutrition(meal,item.g,item.per100);
+}
+async function addShortcutMeal(record,library=false){
+  const date=V.date,type=V.mealType,user=AUTH.cur;
+  const grams=quantity(record.g);
+  const evidence=mealEvidence(record);
+  let meal;
+  try{
+    if(grams&&!record.foodId&&(evidence==='estimate'||(evidence==='unknown'&&record.conf==='düşük'))){
+      const {items,issues,remaining}=await lookupMealText(`${grams} g ${record.name}`);
+      const item=items.length===1&&!issues?.length&&!remaining?.length&&items[0];
+      if(item?.profile&&item.g===grams)meal=mealFromPreview(toPreviewFood(item),type);
+    }
+  }catch(e){toast(errMsg(e));return}
+  if(AUTH.cur!==user)return;
+  if(!meal&&library)meal=record.v===3?mealFromPreview(record,type):{v:2,type,name:record.name,qty:`${f1(record.g)} g`,g:record.g,conf:'orta',basis:'kayıtlı ürün',...clone(record.n)};
+  if(!meal)meal={...clone(record),type};
+  delete meal.nutritionCorrectionId;
+  getDay(date).meals.push(meal);save(date);render();
 }
 /* ---------- kamera: barkod tarama ve fotoğraf çekme ---------- */
 let ZXP=null;
@@ -1198,11 +1218,21 @@ function cameraCapture(hint){
 
 /* ---------- Bugün ---------- */
 function freqFoods(){
-  const m={};
-  Object.values(S.months).forEach(mo=>Object.values(mo.days||{}).forEach(d=>(d.meals||[]).forEach(x=>{
-    const k=JSON.stringify([x.foodId||foodNameKey(x.name),x.g||x.qty,x.foodId?null:MACROS.map(k=>x[k])]);(m[k]=m[k]||{c:0,it:x}).c++;m[k].it=x;
-  })));
-  return Object.values(m).filter(x=>x.c>=2).sort((a,b)=>b.c-a.c).slice(0,8);
+  const foods=new Map();
+  for(const month of Object.values(S.months)) for(const [date,day] of Object.entries(month.days||{})) for(const item of day.meals||[]){
+    const name=foodNameKey(item.name);
+    if(!name||(item.v===3&&!quantity(item.g)))continue;
+    const ownValues=['manual','label'].includes(mealEvidence(item));
+    const key=item.foodId||(ownValues?JSON.stringify([name,item.per100||nutrientValues(item)]):name);
+    const entry=foods.get(key)||{count:0,date:'',it:item,ownValues};
+    entry.count++;
+    if(date>=entry.date){entry.date=date;entry.it=item}
+    foods.set(key,entry);
+  }
+  const frequent=[...foods.values()].filter(food=>food.count>=2);
+  const verifiedNames=new Set(frequent.filter(food=>food.it.foodId).map(food=>foodNameKey(food.it.name)));
+  return frequent.filter(food=>food.it.foodId||food.ownValues||!verifiedNames.has(foodNameKey(food.it.name)))
+    .sort((a,b)=>b.count-a.count||b.date.localeCompare(a.date)).slice(0,8);
 }
 function waterCard(d){
   const ml=waterSum(d),goal=waterGoal(),p=ml/goal*100;
@@ -3273,22 +3303,18 @@ const A={
   },
   ladd(ds){
     const x=S.lib.find(l=>l.id===ds.id);if(!x)return;
-    const day=getDay(V.date);
-    if(x.v===3)day.meals.push(mealFromPreview(x,V.mealType));
-    else day.meals.push({v:2,type:V.mealType,name:x.name,qty:`${f1(x.g)} g`,g:x.g,conf:'orta',basis:'kayıtlı ürün',...clone(x.n)});
-    save(V.date);render();
+    return addShortcutMeal(x,true);
   },
   ldel(ds){S.lib=S.lib.filter(l=>l.id!==ds.id);persist('core');render()},
-  qadd(ds){const it=freqFoods()[+ds.ix];if(!it)return;const meal={...clone(it.it),type:V.mealType};delete meal.nutritionCorrectionId;getDay(V.date).meals.push(meal);save(V.date);render()},
+  qadd(ds){const entry=freqFoods()[+ds.ix];if(entry)return addShortcutMeal(entry.it)},
   medit(ds){V.edit=V.edit===+ds.ix?null:+ds.ix;render()},
   manualopen(){V.manualFood=!V.manualFood;render()},
   async mreference(ds){
     const d=V.date,ix=+ds.ix,meal=getDayRO(d).meals?.[ix],g=quantity(meal?.g);
     if(!meal||!canCorrectMeal(meal))return;
     try{
-      const lookup=text=>api('/offline-estimate',{method:'POST',body:{text,strict:true}});
-      const original=await lookup(meal.name);
-      const r=original.components||original.issues?.length?original:await lookup(`${g} g ${meal.name}`);
+      const original=await lookupMealText(meal.name);
+      const r=original.components||original.issues?.length?original:await lookupMealText(`${g} g ${meal.name}`);
       if(V.date!==d||getDayRO(d).meals?.[ix]!==meal)return;
       if(!r.items.length||r.remaining.length||r.issues?.length||r.items.some(item=>!item.profile)){toast(r.issues?.[0]||'Bu adla kesin bir referans bulunamadı. Ürün aramadan doğru çeşidi seçebilirsin.');return}
       const next=r.items.map(item=>mealFromPreview(toPreviewFood(item),meal.type));

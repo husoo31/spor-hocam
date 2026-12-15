@@ -57,6 +57,7 @@ export const ALIASES = [
   { k: ['tereyagi'], q: '=Butter, salted', u: { ykasik: 14, ckasik: 5, tkasik: 9 }, p: 10 },
   // --- et, tavuk, balık
   { k: ['tavuk gogsu', 'tavuk', 'firinda tavuk gogsu'], q: '=Chicken, broilers or fryers, breast, meat only, cooked, roasted', u: { porsiyon: 150 }, p: 150 },
+  { k: ['pismis tavuk gogsu'], q: '=Chicken, broilers or fryers, breast, meat only, cooked, roasted', u: { porsiyon: 150 }, p: 150, note: 'Pişirme yöntemi belirtilmediği için fırında pişmiş derisiz tavuk göğsü referansı kullanıldı' },
   { k: ['izgara tavuk', 'izgara tavuk gogsu'], q: '=Chicken, broiler or fryers, breast, skinless, boneless, meat only, cooked, grilled', u: { porsiyon: 150 }, p: 150 },
   { k: ['cig tavuk', 'cig tavuk eti'], q: '=Chicken, broilers or fryers, meat only, raw', p: 150, note: 'Parça belirtilmediği için USDA’nın çiğ, derisiz tavuk eti ortalaması kullanıldı' },
   { k: ['cig tavuk gogsu'], q: '=Chicken, broiler or fryers, breast, skinless, boneless, meat only, raw', p: 150 },
@@ -138,6 +139,7 @@ export const ALIASES = [
   { k: ['fistik ezmesi'], q: '=Peanut butter, smooth style, with salt (Includes foods for USDA\'s Food Distribution Program)', u: { ykasik: 16, ckasik: 5, tkasik: 10 }, p: 32 },
   { k: ['tahin'], q: '=Seeds, sesame butter, tahini, from roasted and toasted kernels (most common type)', u: { ykasik: 15 }, p: 15 },
   { k: ['zeytinyagi', 'zeytin yagi'], q: '=Oil, olive, salad or cooking', u: { ykasik: 13.5, tkasik: 9, ckasik: 4.5 }, p: 14 },
+  { k: ['tuz', 'sofra tuzu'], q: '=Salt, table', p: null },
   { k: ['aycicek yagi', 'sivi yag'], q: '=Oil, sunflower, linoleic, (approx. 65%)', u: { ykasik: 13.6, tkasik: 9, ckasik: 4.5 }, p: 14 },
   // --- tatlılar ve şekerler
   { k: ['bal', 'cicek bali', 'petek bali', 'ballar'], q: '=Honey', u: { ykasik: 21, tkasik: 14, ckasik: 7 }, p: 21 },
@@ -233,6 +235,7 @@ const eggComponentName = /^(?:(?:cig|haslanmis|pismis|kizarmis|sahanda) )?(?:yum
 const variableCheese = /\b(?:yarim yagli (?:taze )?kasar|koy peyniri)\b/;
 const groundMeat = /\bkiyma(?:si|yi)?\b/;
 const beefQualifier = /^(?:cig|pismis|(?:az |orta |%\d+ |\d+% |yuzde \d+ )?yagli)$/;
+const preparation = /^(?:cig|pismis|haslanmis|izgara|firinda)$/;
 const hasWeight = item => item.unit?.k === 'g' && !VOLUME_UNITS.has(item.unit.key);
 const explicitGrams = item => hasWeight(item) ? quantity(item.qty * item.unit.f) : null;
 const eggCookingNames = {cig:'çiğ', haslanmis:'haşlanmış', pismis:'pişmiş', kizarmis:'kızarmış', sahanda:'sahanda'};
@@ -247,8 +250,13 @@ function eggPartItem(item, cooking) {
 }
 
 function splitWeightedFoods(phrase) {
-  if (phrase.includes('(') || phrase.includes(')')) return [phrase];
-  const weights = [...phrase.matchAll(/(?<![\p{L}\d.,%/–—−-])\d+(?:(?:[.,/]\d+)|(?:\s*[-–—]\s*\d+(?:[.,]\d+)?))?\s*(?:kilogram|gram|kilo|kg|gr|g)(?![\p{L}\d])\.?/giu)];
+  const weights = [];
+  let depth = 0;
+  for (const match of phrase.matchAll(/\(|\)|(?<![\p{L}\d.,%/–—−-])\d+(?:(?:[.,/]\d+)|(?:\s*[-–—]\s*\d+(?:[.,]\d+)?))?\s*(?:kilogram|gram|kilo|kg|gr|g)(?![\p{L}\d])\.?/giu)) {
+    if (match[0] === '(') depth++;
+    else if (match[0] === ')') depth = Math.max(0, depth - 1);
+    else if (!depth) weights.push(match);
+  }
   if (!weights.length) return [phrase];
   const last = weights.at(-1), end = last.index + last[0].length;
   const lead = phrase.slice(0, weights[0].index).trim();
@@ -265,7 +273,7 @@ function splitWeightedFoods(phrase) {
   const pieces = edges.slice(0, -1).map((from, i) => phrase.slice(from, edges[i+1]).trim()
     .replace(/^[\/–—-]\s+|\s+[\/–—-]$/g, '').trim());
   const valid = pieces.every((piece, index) => {
-    const item = parseItem(piece);
+    const item = parseItem(piece.replace(/\([^()]*\)/g, ' '));
     return (hasWeight(item) || (index === 0 && countedLead)) && !item.ambiguous &&
       /[a-z]/.test(item.name) && !beefQualifier.test(item.name);
   });
@@ -276,7 +284,8 @@ function estimateSegments(text) {
   const phrases = [];
   for (const phrase of parseSegments(text).flatMap(splitWeightedFoods)) {
     const previous = phrases.at(-1);
-    if (previous && groundMeat.test(norm(previous)) && beefQualifier.test(norm(phrase).replace(/\.$/, ''))) {
+    const key = norm(phrase).replace(/\.$/, '');
+    if (previous && (preparation.test(key) || (groundMeat.test(norm(previous)) && beefQualifier.test(key)))) {
       phrases[phrases.length - 1] = `${previous.replace(/\.$/, '')} ${phrase.replace(/\.$/, '')}`;
     } else phrases.push(phrase);
   }
@@ -440,13 +449,15 @@ export function createLocalFoods({ file, verifiedFile = path.join(path.dirname(f
   const unitLabel = u => VOLUME_UNITS.has(u.key) ? u.key : ({ adet: 'adet', dilim: 'dilim', bardak: 'bardak', ykasik: 'yemek kaşığı', tkasik: 'tatlı kaşığı', ckasik: 'çay kaşığı', kase: 'kase', tabak: 'tabak', porsiyon: 'porsiyon', avuc: 'avuç', paket: 'paket', kutu: 'kutu', sise: 'şişe', g: 'g' }[u.k] || u.key);
 
   function match(name, strict) {
-    const key = norm(name).replace(/^[.,\s]+|[.,\s]+$/g, '');
+    const key = norm(name).replace(/[,]+/g, ' ').replace(/^[.\s]+|[.\s]+$/g, '').replace(/\s+/g, ' ');
+    const reordered = key.replace(/^(.+) (cig|pismis|haslanmis|izgara|firinda)$/, '$2 $1');
     const isGroundMeat = groundMeat.test(key);
-    const profile = exactProfiles.get(key) || (isGroundMeat && beefProfiles.get(beefKey(key)));
+    const profile = exactProfiles.get(key) || exactProfiles.get(reordered) || exactProfiles.get(reordered.replace(/\bpirinci\b/g, 'pirinc')) ||
+      (isGroundMeat && beefProfiles.get(beefKey(key)));
     if (profile) return {profile, alias: profile.pieceGrams ? {p:profile.pieceGrams, u:{adet:profile.pieceGrams}, note:'Adet gramajı USDA’nın kabuksuz yumurta porsiyonundan tahmin edildi'} : {p: 100}};
     if (variableCheese.test(key) || /\bbasmati\b/.test(key) || (isGroundMeat && /\b(cig|pismis|yagli|yagsiz|kavrulmus)\b|%/.test(key))) return {};
     const exactOnly = strict || /\b(?:yumurta(?:nin)?|cig|pismis|haslanmis|kizarmis|kizartilmis)\b/.test(key);
-    const alias = exactOnly ? exactAliases.get(key) : aliasMatch(key)?.alias;
+    const alias = exactAliases.get(key) || exactAliases.get(reordered) || (!exactOnly && aliasMatch(key)?.alias);
     if (!alias || (strict && approximateNames.has(key))) return {};
     const food = findFood(alias.q);
     return food ? {alias, food, profile: usdaProfile(food)} : {};
@@ -456,7 +467,7 @@ export function createLocalFoods({ file, verifiedFile = path.join(path.dirname(f
     const {profile,alias} = match(name, true);
     if (!profile) return null;
     const sourceId = /^usda:(\d+):/.exec(profile.id)?.[1];
-    return {...profile,note:alias.note,referenceName:byId.get(sourceId)?.d || profile.name};
+    return {...profile,note:alias.note,referenceName:byId.get(sourceId)?.d || profile.referenceName || profile.name};
   }
   function profileById(id) {
     load();
@@ -504,7 +515,10 @@ export function createLocalFoods({ file, verifiedFile = path.join(path.dirname(f
         continue;
       }
       let g = null, how = '';
-      if (it.qty === null) { g = alias.p; how = `miktar yazılmadı, tipik porsiyon ${alias.p} g varsayıldı`; }
+      if (it.qty === null) {
+        if (!alias.p) { issues.push(`${shown} için gramajı veya ölçüyü yaz.`); continue; }
+        g = alias.p; how = `miktar yazılmadı, tipik porsiyon ${alias.p} g varsayıldı`;
+      }
       else {
         const unit = it.unit || (it.qty !== null ? { k: 'adet', key: 'adet' } : null);
         const r = portionGrams(food || {m: []}, alias, unit, it.qty, it.size, strict);

@@ -48,7 +48,13 @@ test('Chromium: bileşenler, geçmiş düzeltmesi ve yemek fotoğrafında USDA e
     const today=date(0), yesterday=date(-1), month=d=>'m-'+d.slice(0,7);
     const input='Haşlanmış yumurta (3 sarı + 2 beyaz)';
     const legacy={v:2,name:input,type:'Öğle',g:180,kcal:279,protein:22.68,carbs:1.98,fat:19.08,chol:1173};
-    await api('PUT','/docs/'+month(yesterday),{data:{days:{[yesterday]:{meals:[legacy]}}}});
+    const oldRice={v:2,name:'Basmati pirinç (çiğ)',type:'Akşam',g:200,kcal:730,protein:14.2,carbs:156,fat:1.4,conf:'düşük',basis:'tahmin'};
+    const oldSalt={v:2,name:'Tuz',type:'Akşam',g:2,sodium:750,conf:'düşük',basis:'tahmin'};
+    const previous=date(-2),documents={};
+    for(const [d,meals] of [[yesterday,[legacy]],[previous,[oldRice,{...oldRice,g:150,kcal:547.5},oldSalt,{...oldSalt,g:3,sodium:1100},oldSalt]]]){
+      (documents[month(d)]||={days:{}}).days[d]={meals};
+    }
+    for(const [id,data] of Object.entries(documents))await api('PUT','/docs/'+id,{data});
     const readDay=async d=>(await api('GET','/docs')).docs.find(doc=>doc.id===month(d))?.data.days[d];
     const browserDir=join(dir,'chrome');
     chrome=spawn(process.env.CHROMIUM_BIN||'chromium',['--headless','--no-sandbox','--disable-dev-shm-usage',
@@ -82,6 +88,19 @@ test('Chromium: bileşenler, geçmiş düzeltmesi ve yemek fotoğrafında USDA e
     const click=selector=>js(`document.querySelector(${JSON.stringify(selector)})?.click()`);
     const ready=()=>until(()=>js('!!document.querySelector(\'[data-i="food"]\')'));
     const fill=text=>js(`{const el=document.querySelector('[data-i="food"]');el.value=${JSON.stringify(text)};el.dispatchEvent(new Event('input',{bubbles:true}));}`);
+    async function reload(){
+      const loaded=new Promise(resolve=>{
+        const listener=({data})=>{
+          if(JSON.parse(data).method!=='Page.loadEventFired')return;
+          socket.removeEventListener('message',listener);
+          resolve();
+        };
+        socket.addEventListener('message',listener);
+      });
+      await send('Page.reload');
+      await loaded;
+      await ready();
+    }
     await send('Page.enable');
     await send('Page.addScriptToEvaluateOnNewDocument',{source:"Object.defineProperty(navigator,'mediaDevices',{value:undefined})"});
     const equals=cookie.indexOf('=');
@@ -107,17 +126,7 @@ test('Chromium: bileşenler, geçmiş düzeltmesi ve yemek fotoğrafında USDA e
     const corrected=await readDay(yesterday);
     assert.deepEqual(corrected.nutritionCorrections[0].original,legacy);
     assert.deepEqual(corrected.meals.map(item=>item.g),[51,66]);
-    const loaded=new Promise(resolve=>{
-      const listener=({data})=>{
-        if(JSON.parse(data).method!=='Page.loadEventFired')return;
-        socket.removeEventListener('message',listener);
-        resolve();
-      };
-      socket.addEventListener('message',listener);
-    });
-    await send('Page.reload');
-    await loaded;
-    await ready();
+    await reload();
     await click('[data-a="day"][data-n="-1"]');
     await click('[data-a="mrestore"][data-ix="0"]');
     await until(async()=> (await readDay(yesterday))?.meals[0].kcal===279);
@@ -201,6 +210,42 @@ test('Chromium: bileşenler, geçmiş düzeltmesi ve yemek fotoğrafında USDA e
     assert.equal(yogurt.g,160);
     assert.equal(yogurt.basis,'USDA');
     assert.ok(Math.abs(yogurt.kcal-100.8)<.00001);
+
+    const shortcuts=await js(`Array.from(document.querySelectorAll('[data-a="qadd"]'),button=>button.innerText)`);
+    assert.equal(shortcuts.filter(text=>text.startsWith('Tuz')).length,1);
+    assert.equal(shortcuts.filter(text=>text.startsWith('Basmati pirinç')).length,1);
+    await js(`Array.from(document.querySelectorAll('[data-a="qadd"]')).find(button=>button.innerText.startsWith('Basmati pirinç')).click()`);
+    const rice=await until(async()=> (await readDay(today))?.meals?.find(item=>item.foodId==='cofid:11-857:2021'));
+    assert.deepEqual([rice.g,rice.kcal,rice.basis],[150,526.5,'CoFID']);
+    assert.deepEqual((await readDay(previous)).meals,documents[month(previous)].days[previous].meals);
+
+    const existing=(await readDay(today)).meals.length;
+    await js(`{const field=document.querySelector('[data-i="mealtype"]');field.value='Akşam';field.dispatchEvent(new Event('input',{bubbles:true}));}`);
+    await fill('15 g zeytin yağı 200 g basmati pirinç (çiğ) 600 g tavuk göğsü (pişmiş) 90 g yumurta beyazı 2 g tuz');
+    await click('[data-a="analyze"]');
+    await until(()=>value('#pg4'));
+    assert.deepEqual(await Promise.all(Array.from({length:5},(_,i)=>value('#pg'+i))),['15','200','600','90','2']);
+    assert.equal(await js('window.foodAiPrompts.length'),aiCalls);
+    await click('[data-a="padd"]');
+    await until(async()=> (await readDay(today)).meals.length===existing+5);
+    const dinner=(await readDay(today)).meals.slice(existing);
+    assert.deepEqual(dinner.map(item=>Number(item.kcal.toFixed(2))),[132.6,702,990,46.8,0]);
+    assert.deepEqual(dinner.map(item=>item.type),Array(5).fill('Akşam'));
+    assert.ok(dinner.every(item=>item.foodId));
+    assert.equal(dinner[4].sodium,775.16);
+
+    await click('[data-a="medit"][data-ix="'+(existing+1)+'"]');
+    await js(`{const form=document.querySelector('[data-f="mupdate"]');form.elements.g.value='300';form.requestSubmit();}`);
+    await until(async()=> (await readDay(today)).meals[existing+1].kcal===1053);
+
+    await click('[data-a="mdel"][data-ix="'+(existing+4)+'"]');
+    await until(async()=> (await readDay(today)).meals.length===existing+4);
+    await click('[data-a="mundo"]');
+    await until(async()=> (await readDay(today)).meals.length===existing+5);
+    await reload();
+    assert.deepEqual((await readDay(today)).meals.slice(existing).map(item=>[item.g,Number(item.kcal.toFixed(2))]),
+      [[15,132.6],[300,1053],[600,990],[90,46.8],[2,0]]);
+    assert.match(await js("document.body.innerText"),/1053/);
   }finally{
     socket?.close();
     await stop(chrome);
