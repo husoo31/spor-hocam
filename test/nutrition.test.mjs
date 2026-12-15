@@ -117,6 +117,17 @@ test('öğündeki çiğ basmati, pişmiş tavuk ve tuz kayıtları kaynakla hesa
   assert.deepEqual([...withParts.remaining,...withParts.issues],[]);
   assert.deepEqual(withParts.items.map(item=>item.g),[40,60,200]);
   assert.equal(read('200 g beyaz basmati pirinci, çiğ').items[0].profile.id,items[1].profile.id);
+  for(const [text,id,kcal] of [
+    ['200 g çiğ basmati','cofid:11-857:2021',702],
+    ['200 g basmati (çiğ)','cofid:11-857:2021',702],
+    ['200 g pişmiş basmati','cofid:11-858:2021',234],
+    ['200 g esmer basmati (çiğ)','cofid:11-866:2021',710],
+    ['200 g çiğ pirinç','usda:168877:sr2018-v2',730],
+  ]){
+    const item=read(text).items[0];
+    assert.equal(item.profile.id,id,text);
+    assert.equal(portionNutrition(item.per100,item.g).kcal,kcal,text);
+  }
   assert.notEqual(read('600 g tavuk göğsü (çiğ)').items[0].profile.id,items[2].profile.id);
   assert.match(items[2].note,/Pişirme yöntemi belirtilmediği/);
   assert.match(read('tuz').issues[0],/gramajı veya ölçüyü/);
