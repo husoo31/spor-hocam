@@ -449,6 +449,7 @@ const FORMS={
     if(base&&(changed||g!==base)){
       applyMealNutrition(meal,g,per100);meal.v=3;meal.qty=`${f1(g)} g`;
     }
+    if(changed)delete meal.confidenceReason;
     if(changed||(base&&g!==base))save(V.date);
     V.edit=null;
   },
@@ -924,7 +925,13 @@ async function addImgs(listKey,files,kind){
 
 /* ---------- ortak görünüm parçaları ---------- */
 function bar(p,color){return `<div class="bar thin"><i style="width:${Math.min(100,Math.max(0,p))}%;background:${color}"></i></div>`}
-const confChip=(c,b)=>{const col=c==='yüksek'?'var(--fat)':c==='düşük'?'var(--bad)':'var(--carb)';return `<span class="chip" style="border:1px solid ${col}"><span class="dot" style="background:${col}"></span>güven: ${esc(c||'orta')}${b?' · '+esc(b):''}</span>`};
+function confChip(conf,basis){
+  const level=['yüksek','orta','düşük'].includes(conf)?`güven: ${conf}`:'';
+  const label=level?[level,basis].filter(Boolean).join(' · '):(basis?`Kaynak: ${basis}`:'');
+  if(!label)return '';
+  const color=conf==='yüksek'?'var(--fat)':conf==='düşük'?'var(--bad)':conf==='orta'?'var(--carb)':'var(--mut)';
+  return `<span class="chip" style="border:1px solid ${color}"><span class="dot" style="background:${color}"></span>${esc(label)}</span>`;
+}
 function dayNav(){
   return `<div class="top"><button class="ghost" data-a="day" data-n="-1" aria-label="Önceki gün">‹</button>
   <div class="d dp"><div>${dlabel(V.date)} <span class="mut" style="font-weight:400">▾</span></div><div class="mut small" style="font-weight:400">${dfull(V.date)}</div><input type="date" data-i="pickdate" max="${TODAY}" value="${V.date}" aria-label="Tarih seç"></div>
@@ -991,6 +998,33 @@ const foodNameKey=s=>String(s??'').trim().toLocaleLowerCase('tr').replace(/\s+/g
 const mealEvidence=meal=>meal.nutritionEvidence||nutritionEvidence(meal.basis,meal.foodId);
 const canCorrectMeal=meal=>!meal.nutritionCorrectionId&&quantity(meal.g)&&(!meal.foodId||String(meal.foodId).endsWith(':sr2018')||/\([^)]*(?:sarı|beyaz|akı)/iu.test(meal.name));
 const lookupMealText=text=>api('/offline-estimate',{method:'POST',body:{text,strict:true}});
+function foodConfidenceReason(food){
+  if(!['orta','düşük'].includes(food.conf))return '';
+  if(food.invalidGrams)return 'Porsiyon miktarı doğrulanamadı.';
+  if(food.confidenceReason)return food.confidenceReason;
+  const values=nutrientValues(food.per100||food.n||food);
+  if(MACROS.some(key=>values[key]===undefined&&!food.nutritionTrace?.includes(key)))return 'Bazı temel besin değerleri eksik.';
+  if(food.conf==='orta'){
+    if(food.photo)return 'Besin değerleri referanstan alındı. Besin türü veya porsiyon fotoğrafa göre belirlendi.';
+    if(food.inferredReference)return 'Besin, tanınan açıklamaya göre bir referansla eşleştirildi. Ürün çeşidi veya hazırlama şekli kesinleşmedi.';
+    if(food.energyMismatch)return 'Kaynağın kalorisi ile makrolardan hesaplanan enerji arasında belirgin fark var.';
+    if(food.basis==='etiket okuma')return 'Değerler etiket fotoğrafından okundu. 100 g değerlerini ve porsiyonu etiketle karşılaştır.';
+    if(food.basis==='kullanıcı girdisi')return 'Girdiğin besin değerleri kullanıldı. Bu değerler ayrıca bir kaynakla doğrulanmadı.';
+    if(food.basis==='Open Food Facts'&&!food.note)return 'Değerler topluluk veri tabanından alındı. Paketin güncel etiketini kontrol et.';
+    return food.note||'Bu kayıtta güven düzeyinin gerekçesi saklanmamış.';
+  }
+  if(food.basis==='etiket okuma')return food.energyMismatch
+    ?'Etiketten okunan kalori ile makrolar arasında belirgin fark var. Etiketi kontrol et.'
+    :'Etiketteki değerler güvenle okunamadı.';
+  if(food.ref&&!food.useRef)return 'Aday kaydın ürünle ve hazırlama şekliyle eşleşmesi doğrulanamadı.';
+  if(food.photo||food.basis==='fotoğraf')return 'Besin veya miktar fotoğraftan tahmin edildi.';
+  if(!food.foodId)return 'Bu besine uyan doğrulanmış bir kaynak bulunamadı.';
+  return 'Besin veya porsiyon bilgisi kesinleşmedi.';
+}
+function foodConfidenceNote(food,showLabel=true){
+  const reason=foodConfidenceReason(food);
+  return reason?`<div class="small mut">${showLabel?`Güven ${esc(food.conf)}: `:''}${esc(reason)}</div>`:'';
+}
 function savedFoodPreview(item){
   if(item.hasQuantity&&!item.g)return null;
   const matches=S.lib.filter(x=>foodNameKey(x.name)===foodNameKey(item.name));
@@ -998,7 +1032,7 @@ function savedFoodPreview(item){
   const saved=matches[0],g=quantity(saved.g);
   if(!g)return null;
   const per100=saved.per100||scaleNutrition(nutrientValues(saved.n),100/g);
-  return toPreviewFood({name:saved.name,g:item.g||g,per100,foodId:saved.foodId,basis:saved.basis||'kayıtlı ürün',conf:saved.conf||'orta'});
+  return toPreviewFood({...saved,g:item.g||g,per100,basis:saved.basis||'kayıtlı ürün'});
 }
 function foodPrompt(txt,nLabel,nMeal){
   const imgTxt=nLabel?`\nEkte ${nLabel} adet ürün besin değeri etiketi fotoğrafı var. Değerleri etiketten OKU (etikette hem 100 g hem porsiyon sütunu varsa 100 g sütununu kullan; yüzde yazıyorsa değil, miktarı al). Bu ürün için basis="etiket", conf="yüksek" yaz. Okuyamadığın değeri uydurma, null bırak. Gramajı kullanıcının yazdığı miktardan al; yazmadıysa etiketteki porsiyon gramajını kullan.\n`:'';
@@ -1052,7 +1086,7 @@ function toPreviewFood(i){
   }
   const energy=energyCheck(per100);
   const flags=[];
-  if(MACROS.some(k=>per100[k]===undefined&&!ref?.trace?.includes(k)))flags.push('Bazı temel besin değerleri eksik. Etiketi veya kaynağı kontrol et.');
+  const trace=useRef?ref.trace:i.nutritionTrace;
   if(useRef&&ref.trace?.length)flags.push('Kaynak bazı değerleri eser miktar olarak bildiriyor.');
   if(useRef&&ref.kcalDerived)flags.push('Kaynak kalori bildirmedi. Enerji makrolardan hesaplandı.');
   if(energy?.flagged)flags.push('Enerji ile makrolar arasında belirgin fark var. Kaynaktaki değerler korundu.');
@@ -1060,11 +1094,13 @@ function toPreviewFood(i){
   const photo=i.basis==='fotoğraf';
   const refConfidence=['USDA','CoFID'].includes(ref?.source)?'yüksek':'orta';
   let conf=(useRef?(i.profile&&i.conf)||refConfidence:i.conf)||'orta';
-  if(conf==='yüksek'&&(photo||i.inferredReference||!parsedGrams||energy?.flagged))conf='orta';
+  const incomplete=MACROS.some(k=>per100[k]===undefined&&!trace?.includes(k));
+  if(conf==='yüksek'&&(photo||i.inferredReference||!parsedGrams||energy?.flagged||incomplete))conf='orta';
+  if(conf!=='düşük'&&incomplete)flags.unshift('Bazı temel besin değerleri eksik. Etiketi veya kaynağı kontrol et.');
   const basis=useRef?ref.source:(i.basis||'tahmin');
-  return {name:String(i.name),qty:String(i.qty||''),g,range,photo,conf,basis,note:String(i.note||''),flags,per100,
-    invalidGrams:!parsedGrams,gramsInput:parsedGrams?undefined:String(i.g??''),
-    n:portionNutrition(per100,g),saved:false,ref,useRef,foodId:useRef?ref.id:(i.foodId||null),nutritionTrace:useRef?ref.trace:undefined,nutritionPartial:useRef?ref.partial:undefined,
+  return {name:String(i.name),qty:String(i.qty||''),g,range,photo,conf,basis,note:String(i.note||''),flags,per100,confidenceReason:i.confidenceReason,
+    invalidGrams:!parsedGrams,gramsInput:parsedGrams?undefined:String(i.g??''),inferredReference:i.inferredReference,energyMismatch:energy?.flagged,
+    n:portionNutrition(per100,g),saved:false,ref,useRef,foodId:useRef?ref.id:(i.foodId||null),nutritionTrace:trace,nutritionPartial:useRef?ref.partial:i.nutritionPartial,
     missing:useRef?MICRO_KEYS.filter(k=>per100[k]===undefined).length:0,raw:i};
 }
 function withRef(item,result){
@@ -1082,7 +1118,9 @@ function barcodeItem(p){
 function mealFromPreview(item,type){
   const meal={v:3,type,name:item.name,qty:`${f1(item.g)} g`,conf:item.conf,basis:item.basis,nutritionEvidence:nutritionEvidence(item.basis,item.foodId),
     nutritionTrace:item.nutritionTrace,nutritionPartial:item.nutritionPartial};
-  if(item.foodId)meal.foodId=item.foodId;
+  if(item.foodId){meal.foodId=item.foodId;if(item.note)meal.note=item.note}
+  const reason=foodConfidenceReason(item);
+  if(reason)meal.confidenceReason=reason;
   return applyMealNutrition(meal,item.g,item.per100);
 }
 async function addShortcutMeal(record,library=false){
@@ -2017,14 +2055,13 @@ function viewToday(){
       ${i.photo?`<div class="small mut">📸 Fotoğraftan tahmin${i.range?`: ${r0(i.range[0])}–${r0(i.range[1])} g aralığında`:''}. Tartıyla ya da ölçüyle doğrulayıp miktarı düzeltirsen değerler güncellenir.</div>`:''}
       <div class="row" style="align-items:flex-end;margin-top:6px"><div style="width:96px"><label for="pg${ix}">Miktar (${['USDA','CoFID'].includes(i.basis)?'g':'g/ml'})</label><input id="pg${ix}" data-i="pg" data-ix="${ix}" inputmode="decimal" value="${esc(i.gramsInput??i.g)}" aria-invalid="${!!i.invalidGrams}"></div><div class="grow num" id="pvs-${ix}">${pvLine(i)}</div></div>
       <div style="margin-top:6px">${confChip(i.conf,i.basis)}<button class="chip" data-a="plib" data-ix="${ix}" ${i.saved?'disabled':''}>${i.saved?'⭐ kaydedildi':'⭐ Ürünlerime kaydet'}</button></div>
+      ${foodConfidenceNote(i,false)}
       ${i.ref?(i.useRef?`<div class="small" style="margin-top:6px">📚 <b>${esc(i.ref.source)}</b>: ${esc(i.ref.name)}${i.missing?` <span class="mut">· kaynağın vermediği besinler toplama katılmaz</span>`:''}</div>`
         :`<div class="small" style="margin-top:6px">📚 Aday: ${esc(i.ref.source)} · ${esc(i.ref.name)}. Ürün ve hazırlama şekli aynıysa seç. <button class="chip" data-a="palt" data-ix="${ix}">Referans değerini kullan</button></div>`):''}
-      ${i.note?`<div class="small mut">${esc(i.note)}</div>`:''}${i.flags.map(f=>`<div class="flag">⚠ ${esc(f)}</div>`).join('')}
-      ${i.conf==='düşük'?`<div class="small mut">Güven düşük: etiket fotoğrafı ekleyerek ya da miktarı/değerleri düzelterek doğrula.</div>`:''}</div>`).join('')}
+      ${i.note&&i.note!==foodConfidenceReason(i)?`<div class="small mut">${esc(i.note)}</div>`:''}${i.flags.map(f=>`<div class="flag">⚠ ${esc(f)}</div>`).join('')}</div>`).join('')}
     <div class="mut small" style="margin-top:4px" id="pvt">${pvTotal(V.preview)}</div>
     ${V.pnotes.length?`<div class="small" style="margin-top:8px"><b>Doğrulama düzeltmeleri:</b><br>${V.pnotes.map(esc).join('<br>')}</div>`:''}
-    <div class="row" style="margin-top:10px"><button class="btn alt grow" data-a="pcancel">İptal</button><button class="btn grow" data-a="padd">${dlabel(d)} ekle</button></div>
-    <p class="note" style="margin-top:8px">Değerler tahmindir; en büyük hata kaynağı porsiyon miktarıdır. Kesin sonuç için tartı ve etiket kullan.</p></div>`;
+    <div class="row" style="margin-top:10px"><button class="btn alt grow" data-a="pcancel">İptal</button><button class="btn grow" data-a="padd">${dlabel(d)} ekle</button></div></div>`;
   }
   if(!meals.length)h+=`<div class="card meal-empty"><h3>Henüz öğün eklenmedi</h3><p>İlk öğününü ekleyerek günlük takibine başla.</p><button class="btn alt sm" data-a="quickfood">Öğün ekle</button></div>`;
   if(meals.length){
@@ -2035,10 +2072,10 @@ function viewToday(){
       const sub=sumNutrition(items,MACROS);
       h+=`<div class="card"><div class="row between"><h3>${gn}</h3><span class="mut small num">${r0(sub.kcal)} kcal · ${nutrientText(sub.protein)}g protein</span></div>${items.map(m=>{
         const ed=V.edit===m.ix;
-        return `<div class="meal"><div class="grow"><div>${esc(m.name)}${m.conf==='düşük'?' <span title="Güven düşük">⚠</span>':''}</div><div class="mut small">${esc(m.qty||'')} · P ${nutrientText(m.protein)}g K ${nutrientText(m.carbs)}g Y ${nutrientText(m.fat)}g</div></div><b class="num">${m.kcal===undefined?'–':r0(num(m.kcal))}</b><button class="ghost" data-a="medit" data-ix="${m.ix}" aria-label="Düzenle">✎</button><button class="ghost" data-a="mdel" data-ix="${m.ix}" aria-label="Sil">✕</button></div>
+        return `<div class="meal"><div class="grow"><div>${esc(m.name)}</div><div class="mut small">${esc(m.qty||'')} · P ${nutrientText(m.protein)}g K ${nutrientText(m.carbs)}g Y ${nutrientText(m.fat)}g</div>${foodConfidenceNote(m)}</div><b class="num">${m.kcal===undefined?'–':r0(num(m.kcal))}</b><button class="ghost" data-a="medit" data-ix="${m.ix}" aria-label="Düzenle">✎</button><button class="ghost" data-a="mdel" data-ix="${m.ix}" aria-label="Sil">✕</button></div>
         ${ed?`<form class="grid2" data-f="mupdate" style="padding:0 0 10px"><input type="hidden" name="ix" value="${m.ix}">
           ${quantity(m.g)?`<label>Miktar (${['USDA','CoFID'].includes(m.basis)?'g':'g/ml'})<input name="g" inputmode="decimal" value="${esc(m.g)}" required></label>`:''}
-          ${m.foodId?`<div class="small mut">${esc(m.basis||'')}</div>`:MACROS.map(k=>`<label>${esc(LB[k][0])}<input name="${k}" inputmode="decimal" value="${esc(m[k]===undefined?'':r2(num(m[k])))}"></label>`).join('')}
+          ${m.foodId?`<div class="small mut">${esc(m.basis||'')}${m.note?`<br>${esc(m.note)}`:''}</div>`:MACROS.map(k=>`<label>${esc(LB[k][0])}<input name="${k}" inputmode="decimal" value="${esc(m[k]===undefined?'':r2(num(m[k])))}"></label>`).join('')}
           ${canCorrectMeal(m)?`<button type="button" class="btn alt sm" data-a="mreference" data-ix="${m.ix}">Standart referansı kontrol et</button>`:''}
           <button class="btn sm" style="grid-column:1/-1">Kaydet</button></form>`:''}`;
       }).join('')}</div>`;
@@ -2068,7 +2105,6 @@ function viewToday(){
     </div>`;
   }
   h+=`<div class="card"><label for="wt">Sabah kilon (kg)</label><input id="wt" data-i="weight" inputmode="decimal" placeholder="örn. 78.4" value="${esc(getDayRO(d).weight??'')}"></div>`;
-  h+=`<p class="note">Besin değerleri tahmindir; yaklaşık rehber olarak kullan.</p>`;
   return h;
 }
 function pvLine(i){return `<b>${i.n.kcal===undefined?'–':r0(i.n.kcal)}</b> kcal · ${nSummary(i.n)}`}
@@ -2189,7 +2225,7 @@ function viewSupp(){
     ${V.snotes.length?`<div class="small" style="margin-top:8px"><b>Doğrulama düzeltmeleri:</b><br>${V.snotes.map(esc).join('<br>')}</div>`:''}
     <div class="row" style="margin-top:10px"><button class="btn alt grow" data-a="spcancel">İptal</button><button class="btn grow" data-a="spadd">Takviyelerime ekle</button></div></div>`;
   }
-  h+=`<p class="note">Bugün sekmesinde her gün aldığın dozu işaretle; içerik günlük kalori, makro, vitamin ve mineral toplamına otomatik eklenir. Ürün formülleri markaya ve ülkeye göre değişebilir; güveni “düşük” veya “orta” olanları etiketle doğrula. Bu uygulama tıbbi tavsiye vermez.</p>`;
+  h+=`<p class="note">Bugün sekmesinde her gün aldığın dozu işaretle; içerik günlük kalori, makro, vitamin ve mineral toplamına otomatik eklenir. Ürün formülleri markaya ve ülkeye göre değişebilir; güveni düşük olanları etiketle doğrula. Bu uygulama tıbbi tavsiye vermez.</p>`;
   return h;
 }
 
@@ -2875,7 +2911,7 @@ function admDayView(){
       <div class="mut small" style="margin-top:10px">💧 ${(ww/1000).toFixed(2).replace('.',',')} L${wgoal?` / ${(wgoal/1000).toFixed(1).replace('.',',')} L`:''}${day.weight?` · ⚖ ${f1(day.weight)} kg`:''}</div></div>`;
     MEAL_TYPES.forEach(gn=>{
       const items=meals.filter(m=>m.type===gn);if(!items.length)return;
-      h+=`<div class="card"><div class="row between"><h3>${gn}</h3><span class="mut small num">${r0(sumNutrition(items,['kcal']).kcal)} kcal</span></div>${items.map(m=>`<div class="meal"><div class="grow"><div>${esc(m.name)}${m.conf==='düşük'?' ⚠':''}</div><div class="mut small">${esc(m.qty||'')} · P ${nutrientText(m.protein)}g K ${nutrientText(m.carbs)}g Y ${nutrientText(m.fat)}g${m.basis?' · '+esc(m.basis):''}</div></div><b class="num">${m.kcal===undefined?'–':r0(num(m.kcal))}</b></div>`).join('')}</div>`;
+      h+=`<div class="card"><div class="row between"><h3>${gn}</h3><span class="mut small num">${r0(sumNutrition(items,['kcal']).kcal)} kcal</span></div>${items.map(m=>`<div class="meal"><div class="grow"><div>${esc(m.name)}</div><div class="mut small">${esc(m.qty||'')} · P ${nutrientText(m.protein)}g K ${nutrientText(m.carbs)}g Y ${nutrientText(m.fat)}g${m.basis?' · '+esc(m.basis):''}</div>${foodConfidenceNote(m)}</div><b class="num">${m.kcal===undefined?'–':r0(num(m.kcal))}</b></div>`).join('')}</div>`;
     });
     const sups=Object.values(day.sup||{});
     if(sups.length)h+=`<div class="card"><h3>Takviyeler</h3>${sups.map(s=>`<div class="meal"><div class="grow">${esc(s.name)}</div><b class="num">${s.c} doz</b></div>`).join('')}</div>`;
@@ -3228,7 +3264,7 @@ const A={
           const label=labelImgs.length&&item.basis==='etiket';
           const photo=!label&&(mealImgs.length||item.basis==='fotoğraf');
           const per100=nutrientValues(item.per100);
-          const readable=(label||photo)&&quantity(item.g)&&plausibleProfile(per100)&&!energyCheck(per100)?.flagged;
+          const readable=label&&quantity(item.g)&&plausibleProfile(per100)&&!energyCheck(per100)?.flagged;
           return toPreviewFood({
             ...item,basis:label?'etiket okuma':photo?'fotoğraf':'tahmin',
             conf:readable&&item.conf!=='düşük'?'orta':'düşük',
@@ -3289,7 +3325,9 @@ const A={
       !x.foodId&&foodNameKey(x.name)===foodNameKey(it.name)&&JSON.stringify(x.per100)===JSON.stringify(it.per100));
     if(!same){
       const {g,name,foodId,per100,n,conf,basis,nutritionPartial,nutritionTrace}=it;
-      S.lib.unshift({v:3,id:'l'+(crypto.randomUUID?.()||Date.now().toString(36)+Math.random().toString(36).slice(2)),name,g,foodId,per100,n,conf,basis,nutritionPartial,nutritionTrace});
+      const confidenceReason=foodConfidenceReason(it);
+      const evidence={...(foodId&&it.note&&{note:it.note}),...(confidenceReason&&{confidenceReason})};
+      S.lib.unshift({v:3,id:'l'+(crypto.randomUUID?.()||Date.now().toString(36)+Math.random().toString(36).slice(2)),name,g,foodId,per100,n,conf,basis,nutritionPartial,nutritionTrace,...evidence});
       persist('core');
     }
     it.saved=true;render();

@@ -176,10 +176,16 @@ test('Chromium: bileşenler, geçmiş düzeltmesi ve yemek fotoğrafında USDA e
     assert.deepEqual(await Promise.all([value('#pg0'),value('#pg1')]),['500','150']);
     assert.equal(await js(`document.querySelector('.pv').innerText.includes('güven: yüksek · USDA')`),true);
     assert.equal(await js("document.querySelector('#pvs-0').innerText.split(' kcal')[0]"),'880');
+    const estimateText=await js("document.querySelectorAll('.pv')[1].innerText");
+    assert.match(estimateText,/güven: düşük · fotoğraf/);
+    assert.match(estimateText,/Besin veya miktar fotoğraftan tahmin edildi/);
     assert.equal(await js(`window.foodAiPrompts[1]?.split('Asistanın JSON').at(-1).includes('kıyma')`),false);
     await click('[data-a="padd"]');
     const beef=await until(async()=> (await readDay(today))?.meals?.find(item=>item.foodId==='usda:174030:sr2018-v2'));
     assert.deepEqual([beef.g,beef.kcal,beef.basis],[500,880,'USDA']);
+    const menemen=(await readDay(today)).meals.find(item=>item.name==='menemen');
+    assert.equal(menemen.confidenceReason,'Besin veya miktar fotoğraftan tahmin edildi.');
+    assert.match(await js("document.body.innerText"),/Güven düşük: Besin veya miktar fotoğraftan tahmin edildi/);
 
     const aiCalls=await js('window.foodAiPrompts.length');
     await fill('3 yumurta beyazı 100 gram çiğ pirinç 500 gram çiğ tavuk');
@@ -201,14 +207,17 @@ test('Chromium: bileşenler, geçmiş düzeltmesi ve yemek fotoğrafında USDA e
     await click('[data-a="analyze"]');
     await until(()=>value('#pg0'));
     assert.equal(await value('#pg0'),'160');
-    assert.match(await js("document.querySelector('.pv').innerText"),/güven: orta · USDA/);
-    assert.match(await js("document.querySelector('.pv').innerText"),/Yogurt, plain, low fat/);
+    const yogurtSource=await js("document.querySelector('.pv').innerText");
+    assert.match(yogurtSource,/güven: orta · USDA/);
+    assert.match(yogurtSource,/Yağ oranı belirtilmediği için/);
+    assert.match(yogurtSource,/Yogurt, plain, low fat/);
     assert.equal(await js(`!!document.querySelector('.pv [data-a="palt"]')`),false);
     assert.equal(await js('window.foodAiPrompts.length'),aiCalls);
     await click('[data-a="padd"]');
     const yogurt=await until(async()=> (await readDay(today))?.meals?.find(item=>item.foodId==='usda:170886:sr2018-v2'));
     assert.equal(yogurt.g,160);
     assert.equal(yogurt.basis,'USDA');
+    assert.match(yogurt.confidenceReason,/Yağ oranı belirtilmediği için/);
     assert.ok(Math.abs(yogurt.kcal-100.8)<.00001);
 
     const shortcuts=await js(`Array.from(document.querySelectorAll('[data-a="qadd"]'),button=>button.innerText)`);
@@ -226,12 +235,17 @@ test('Chromium: bileşenler, geçmiş düzeltmesi ve yemek fotoğrafında USDA e
     await until(()=>value('#pg4'));
     assert.deepEqual(await Promise.all(Array.from({length:5},(_,i)=>value('#pg'+i))),['15','200','600','90','2']);
     assert.equal(await js('window.foodAiPrompts.length'),aiCalls);
+    const chickenSource=await js("document.querySelectorAll('.pv')[2].innerText");
+    assert.match(chickenSource,/güven: orta · USDA/);
+    assert.match(chickenSource,/Pişirme yöntemi belirtilmediği için/);
+    assert.match(chickenSource,/derisiz fırın tavuk göğsü referansı/);
     await click('[data-a="padd"]');
     await until(async()=> (await readDay(today)).meals.length===existing+5);
     const dinner=(await readDay(today)).meals.slice(existing);
     assert.deepEqual(dinner.map(item=>Number(item.kcal.toFixed(2))),[132.6,702,990,46.8,0]);
     assert.deepEqual(dinner.map(item=>item.type),Array(5).fill('Akşam'));
     assert.ok(dinner.every(item=>item.foodId));
+    assert.match(dinner[2].note,/derisiz fırın tavuk göğsü referansı/);
     assert.equal(dinner[4].sodium,775.16);
 
     await click('[data-a="medit"][data-ix="'+(existing+1)+'"]');
@@ -246,6 +260,13 @@ test('Chromium: bileşenler, geçmiş düzeltmesi ve yemek fotoğrafında USDA e
     assert.deepEqual((await readDay(today)).meals.slice(existing).map(item=>[item.g,Number(item.kcal.toFixed(2))]),
       [[15,132.6],[300,1053],[600,990],[90,46.8],[2,0]]);
     assert.match(await js("document.body.innerText"),/1053/);
+    assert.match(await js("document.body.innerText"),/Güven orta: Pişirme yöntemi belirtilmediği için/);
+
+    await fill('300 g fırında tavuk göğsü');
+    await click('[data-a="analyze"]');
+    await until(()=>value('#pg0'));
+    assert.match(await js("document.querySelector('.pv').innerText"),/güven: yüksek · USDA/);
+    assert.match(await js("document.querySelector('#pvs-0').innerText"),/^495 kcal/);
   }finally{
     socket?.close();
     await stop(chrome);

@@ -46,10 +46,14 @@ try {
   const mealText=page.locator('[data-i=food]');
   const analyze=page.getByRole('button',{name:'Kaloriyi hesapla'});
   const estimate=page.locator('.pv');
-  for(const [input,confidence] of [['100 g çiğ basmati pirinç','yüksek'],['çiğ basmati pirinç','orta']]){
+  for(const [input,badge,reason] of [
+    ['100 g çiğ basmati pirinç','güven: yüksek · CoFID'],
+    ['çiğ basmati pirinç','güven: orta · CoFID',/tipik porsiyon 100 g varsayıldı/],
+  ]){
     await mealText.fill(input);
     await analyze.click();
-    await estimate.getByText('güven: '+confidence+' · CoFID',{exact:true}).waitFor();
+    await estimate.getByText(badge,{exact:true}).waitFor();
+    if(reason)await estimate.getByText(reason).waitFor();
     await page.locator('[data-a=pcancel]').click();
   }
   await page.route('**/api/lookup',route=>route.fulfill({json:{results:[]}}));
@@ -64,16 +68,19 @@ try {
   await mealText.fill('menemen');
   await analyze.click();
   await estimate.getByText('güven: düşük · tahmin',{exact:true}).waitFor();
+  await estimate.getByText('Bu besine uyan doğrulanmış bir kaynak bulunamadı.',{exact:true}).waitFor();
   await page.locator('[data-a=pcancel]').click();
   await mealText.fill('');
   await page.locator('[data-i=fimg][data-kind=label]').setInputFiles(new URL('../../public/icon-192.png',import.meta.url).pathname);
   await page.locator('[data-a=imgdel][data-k=fimgs]').waitFor();
   await analyze.click();
   await estimate.getByText('güven: orta · etiket okuma',{exact:true}).waitFor();
+  await estimate.getByText(/Değerler etiket fotoğrafından okundu/).waitFor();
   await page.locator('[data-a=pcancel]').click();
   labelCalories=500;
   await analyze.click();
   await estimate.getByText('güven: düşük · etiket okuma',{exact:true}).waitFor();
+  await estimate.getByText(/Etiketten okunan kalori ile makrolar arasında belirgin fark var/).waitFor();
   await page.locator('[data-a=pcancel]').click();
   await page.locator('[data-a=imgdel][data-k=fimgs]').click();
 

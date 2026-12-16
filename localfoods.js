@@ -36,8 +36,10 @@ export const ALIASES = [
   // --- yumurta ve süt ürünleri
   { k: ['haslanmis yumurta', 'yumurta haslanmis', 'kati haslanmis yumurta'], q: '=Egg, whole, cooked, hard-boiled', u: { adet: 50 }, p: 50 },
   { k: ['cig yumurta'], q: '=Egg, whole, raw, fresh', u: { adet: 50 }, p: 50 },
-  { k: ['yumurta aki', 'yumurta beyazi', 'yumurtanin aki', 'yumurtanin beyazi', 'yumurta beyazlari', 'cig yumurta aki', 'cig yumurta beyazi'], q: '=Egg, white, raw, fresh', u: { adet: 33 }, p: 33, note: 'USDA çiğ yumurta akı kaydı kullanıldı' },
-  { k: ['yumurta sarisi', 'yumurtanin sarisi', 'yumurta sarilari', 'cig yumurta sarisi'], q: '=Egg, yolk, raw, fresh', u: { adet: 17 }, p: 17, note: 'USDA çiğ yumurta sarısı kaydı kullanıldı' },
+  { k: ['cig yumurta aki', 'cig yumurta beyazi'], q: '=Egg, white, raw, fresh', u: { adet: 33 }, p: 33 },
+  { k: ['yumurta aki', 'yumurta beyazi', 'yumurtanin aki', 'yumurtanin beyazi', 'yumurta beyazlari'], q: '=Egg, white, raw, fresh', u: { adet: 33 }, p: 33, note: 'Hazırlama şekli belirtilmediği için USDA çiğ yumurta akı kaydı kullanıldı' },
+  { k: ['cig yumurta sarisi'], q: '=Egg, yolk, raw, fresh', u: { adet: 17 }, p: 17 },
+  { k: ['yumurta sarisi', 'yumurtanin sarisi', 'yumurta sarilari'], q: '=Egg, yolk, raw, fresh', u: { adet: 17 }, p: 17, note: 'Hazırlama şekli belirtilmediği için USDA çiğ yumurta sarısı kaydı kullanıldı' },
   { k: ['sahanda yumurta', 'kizarmis yumurta'], q: '=Egg, whole, cooked, fried', u: { adet: 46 }, p: 46 },
   { k: ['omlet'], q: '=Egg, whole, cooked, omelet', u: { adet: 61 }, p: 120 },
   { k: ['cirpilmis yumurta'], q: '=Egg, whole, cooked, scrambled', u: { adet: 61 }, p: 120 },
@@ -56,9 +58,14 @@ export const ALIASES = [
   { k: ['krem peynir'], q: '=Cheese, cream', u: { ykasik: 15 }, p: 30 },
   { k: ['tereyagi'], q: '=Butter, salted', u: { ykasik: 14, ckasik: 5, tkasik: 9 }, p: 10 },
   // --- et, tavuk, balık
-  { k: ['tavuk gogsu', 'tavuk', 'firinda tavuk gogsu'], q: '=Chicken, broilers or fryers, breast, meat only, cooked, roasted', u: { porsiyon: 150 }, p: 150 },
-  { k: ['pismis tavuk gogsu'], q: '=Chicken, broilers or fryers, breast, meat only, cooked, roasted', u: { porsiyon: 150 }, p: 150, note: 'Pişirme yöntemi belirtilmediği için fırında pişmiş derisiz tavuk göğsü referansı kullanıldı' },
-  { k: ['izgara tavuk', 'izgara tavuk gogsu'], q: '=Chicken, broiler or fryers, breast, skinless, boneless, meat only, cooked, grilled', u: { porsiyon: 150 }, p: 150 },
+  { k: ['firinda tavuk gogsu'], q: '=Chicken, broilers or fryers, breast, meat only, cooked, roasted', u: { porsiyon: 150 }, p: 150 },
+  { k: ['tavuk gogsu', 'pismis tavuk gogsu'], q: '=Chicken, broilers or fryers, breast, meat only, cooked, roasted', u: { porsiyon: 150 }, p: 150, note: 'Pişirme yöntemi belirtilmediği için derisiz fırın tavuk göğsü referansı kullanıldı. Gramaj çiğ tartıldıysa besini çiğ olarak belirt' },
+  { k: ['tavuk'], q: '=Chicken, broilers or fryers, breast, meat only, cooked, roasted', u: { porsiyon: 150 }, p: 150, note: 'Tavuk parçası ve hazırlama şekli belirtilmediği için derisiz fırın tavuk göğsü referansı kullanıldı. Gramaj çiğ tartıldıysa besini çiğ olarak belirt' },
+  { k: ['pismis tavuk', 'pismis tavuk eti'], q: '=Chicken, broilers or fryers, meat only, cooked, roasted', u: { porsiyon: 150 }, p: 150, note: 'Tavuk parçası belirtilmediği için derisiz tavuk eti ortalaması kullanıldı. Pişirme yöntemi fırın olarak varsayıldı' },
+  { k: ['firinda tavuk'], q: '=Chicken, broilers or fryers, meat only, cooked, roasted', u: { porsiyon: 150 }, p: 150, note: 'Tavuk parçası belirtilmediği için derisiz fırında pişmiş tavuk eti ortalaması kullanıldı' },
+  { k: ['izgara tavuk gogsu'], q: '=Chicken, broiler or fryers, breast, skinless, boneless, meat only, cooked, grilled', u: { porsiyon: 150 }, p: 150 },
+  { k: ['izgara tavuk'], q: '=Chicken, broiler or fryers, breast, skinless, boneless, meat only, cooked, grilled', u: { porsiyon: 150 }, p: 150, note: 'Tavuk parçası belirtilmediği için derisiz ızgara tavuk göğsü referansı kullanıldı' },
+  { k: ['kizarmis tavuk gogsu', 'kizartilmis tavuk gogsu'], q: '=Chicken, broilers or fryers, breast, meat only, cooked, fried', p: 150 },
   { k: ['cig tavuk', 'cig tavuk eti'], q: '=Chicken, broilers or fryers, meat only, raw', p: 150, note: 'Parça belirtilmediği için USDA’nın çiğ, derisiz tavuk eti ortalaması kullanıldı' },
   { k: ['cig tavuk gogsu'], q: '=Chicken, broiler or fryers, breast, skinless, boneless, meat only, raw', p: 150 },
   { k: ['tavuk but', 'tavuk baget'], q: '=Chicken, broilers or fryers, thigh, meat only, cooked, roasted', u: { adet: 116 }, p: 116 },
@@ -235,7 +242,7 @@ const eggComponentName = /^(?:(?:cig|haslanmis|pismis|kizarmis|sahanda) )?(?:yum
 const variableCheese = /\b(?:yarim yagli (?:taze )?kasar|koy peyniri)\b/;
 const groundMeat = /\bkiyma(?:si|yi)?\b/;
 const beefQualifier = /^(?:cig|pismis|(?:az |orta |%\d+ |\d+% |yuzde \d+ )?yagli)$/;
-const preparation = /^(?:cig|pismis|haslanmis|izgara|firinda)$/;
+const preparation = /^(?:cig|pismis|haslanmis|izgara|firinda|kizarmis|kizartilmis)$/;
 const hasWeight = item => item.unit?.k === 'g' && !VOLUME_UNITS.has(item.unit.key);
 const explicitGrams = item => hasWeight(item) ? quantity(item.qty * item.unit.f) : null;
 const eggCookingNames = {cig:'çiğ', haslanmis:'haşlanmış', pismis:'pişmiş', kizarmis:'kızarmış', sahanda:'sahanda'};
@@ -450,11 +457,13 @@ export function createLocalFoods({ file, verifiedFile = path.join(path.dirname(f
 
   function match(name, strict) {
     const key = norm(name).replace(/[,]+/g, ' ').replace(/^[.\s]+|[.\s]+$/g, '').replace(/\s+/g, ' ');
-    const reordered = key.replace(/^(.+) (cig|pismis|haslanmis|izgara|firinda)$/, '$2 $1');
+    const lastSpace = key.lastIndexOf(' ');
+    const suffix = key.slice(lastSpace + 1);
+    const reordered = lastSpace !== -1 && preparation.test(suffix) ? `${suffix} ${key.slice(0, lastSpace)}` : key;
     const isGroundMeat = groundMeat.test(key);
     const profile = exactProfiles.get(key) || exactProfiles.get(reordered) || exactProfiles.get(reordered.replace(/\bpirinci\b/g, 'pirinc')) ||
       (isGroundMeat && beefProfiles.get(beefKey(key)));
-    if (profile) return {profile, alias: profile.pieceGrams ? {p:profile.pieceGrams, u:{adet:profile.pieceGrams}, note:'Adet gramajı USDA’nın kabuksuz yumurta porsiyonundan tahmin edildi'} : {p: 100}};
+    if (profile) return {profile, alias: profile.pieceGrams ? {p:profile.pieceGrams, u:{adet:profile.pieceGrams}} : {p: 100}};
     if (variableCheese.test(key) || /\bbasmati\b/.test(key) || (isGroundMeat && /\b(cig|pismis|yagli|yagsiz|kavrulmus)\b|%/.test(key))) return {};
     const exactOnly = strict || /\b(?:yumurta(?:nin)?|cig|pismis|haslanmis|kizarmis|kizartilmis)\b/.test(key);
     const alias = exactAliases.get(key) || exactAliases.get(reordered) || (!exactOnly && aliasMatch(key)?.alias);
@@ -517,7 +526,7 @@ export function createLocalFoods({ file, verifiedFile = path.join(path.dirname(f
       let g = null, how = '';
       if (it.qty === null) {
         if (!alias.p) { issues.push(`${shown} için gramajı veya ölçüyü yaz.`); continue; }
-        g = alias.p; how = `miktar yazılmadı, tipik porsiyon ${alias.p} g varsayıldı`;
+        g = alias.p; how = `Miktar yazılmadığı için ilk hesapta tipik porsiyon ${alias.p} g varsayıldı`;
       }
       else {
         const unit = it.unit || (it.qty !== null ? { k: 'adet', key: 'adet' } : null);

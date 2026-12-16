@@ -103,6 +103,28 @@ const foodRows = items => items.map(({per100,g,profile})=>({...portionNutrition(
 const read = input => lookup.estimate(input,{strict:true});
 const compared = [...MACROS,'chol','iron','vitD','choline'];
 
+test('300 g tavukta tartım hali, tavuk parçası ve pişirme yöntemi ayrılır',()=>{
+  const cases=[
+    ['300 g çiğ tavuk göğsü',360],
+    ['300 g tavuk göğsü (pişmiş)',495],
+    ['300 g ızgara tavuk göğsü',453],
+    ['300 g tavuk göğsü (kızartılmış)',561],
+    ['300 g pişmiş tavuk',570],
+  ];
+  for(const [input,kcal] of cases){
+    const {items,remaining,issues}=read(input);
+    assert.deepEqual([...remaining,...issues],[],input);
+    assert.equal(items[0].inputGrams,300,input);
+    assert.equal(portionNutrition(items[0].per100,300).kcal,kcal,input);
+  }
+  const generic=read('300 g tavuk').items[0];
+  assert.equal(generic.conf,'orta');
+  assert.match(generic.note,/Gramaj çiğ tartıldıysa/);
+  assert.match(read('300 g pişmiş tavuk').items[0].note,/Tavuk parçası belirtilmediği için/);
+  assert.equal(read('300 g ızgara tavuk').items[0].conf,'orta');
+  assert.equal(read('300 g ızgara tavuk göğsü').items[0].conf,'yüksek');
+});
+
 test('öğündeki çiğ basmati, pişmiş tavuk ve tuz kayıtları kaynakla hesaplanır',()=>{
   const input='15 g zeytin yağı, 200 g basmati pirinci (çiğ), 600 g tavuk göğsü (pişmiş), 90 g yumurta beyazı, 2 g tuz';
   const {items,remaining,issues}=read(input);
@@ -129,7 +151,7 @@ test('öğündeki çiğ basmati, pişmiş tavuk ve tuz kayıtları kaynakla hesa
     assert.equal(portionNutrition(item.per100,item.g).kcal,kcal,text);
   }
   assert.notEqual(read('600 g tavuk göğsü (çiğ)').items[0].profile.id,items[2].profile.id);
-  assert.match(items[2].note,/Pişirme yöntemi belirtilmediği/);
+  assert.match(items[2].note,/derisiz fırın tavuk göğsü referansı/);
   assert.match(read('tuz').issues[0],/gramajı veya ölçüyü/);
   for(const name of ['200 g basmati pirinci','11 g tandır lavaş','100 g lor peyniri'])assert.equal(read(name).items.length,0,name);
 });
