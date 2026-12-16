@@ -47,7 +47,7 @@ test('Chromium: bileşenler, geçmiş düzeltmesi ve yemek fotoğrafında USDA e
     const date=days=>new Date(Date.now()+days*864e5).toISOString().slice(0,10);
     const today=date(0), yesterday=date(-1), month=d=>'m-'+d.slice(0,7);
     const input='Haşlanmış yumurta (3 sarı + 2 beyaz)';
-    const legacy={v:2,name:input,type:'Öğle',g:180,kcal:279,protein:22.68,carbs:1.98,fat:19.08,chol:1173};
+    const legacy={v:2,name:input,type:'Öğle',g:180,kcal:279,protein:22.68,carbs:1.98,fat:19.08,chol:1173,conf:'orta',basis:'tahmin'};
     const oldRice={v:2,name:'Basmati pirinç (çiğ)',type:'Akşam',g:200,kcal:730,protein:14.2,carbs:156,fat:1.4,conf:'düşük',basis:'tahmin'};
     const oldSalt={v:2,name:'Tuz',type:'Akşam',g:2,sodium:750,conf:'düşük',basis:'tahmin'};
     const previous=date(-2),documents={};
@@ -120,6 +120,7 @@ test('Chromium: bileşenler, geçmiş düzeltmesi ve yemek fotoğrafında USDA e
     await click('[data-a="gtog"][data-g="1"]');
     await until(()=>js("document.body.innerText.includes('Krom')&&document.body.innerText.includes('Veri yok')"));
     await click('[data-a="day"][data-n="-1"]');
+    assert.doesNotMatch(await js("document.body.innerText"),/Güven orta|gerekçesi saklanmamış/);
     await click('[data-a="medit"][data-ix="0"]');
     await click('[data-a="mreference"][data-ix="0"]');
     await until(async()=> (await readDay(yesterday))?.nutritionCorrections?.length===1);
@@ -185,7 +186,7 @@ test('Chromium: bileşenler, geçmiş düzeltmesi ve yemek fotoğrafında USDA e
     assert.deepEqual([beef.g,beef.kcal,beef.basis],[500,880,'USDA']);
     const menemen=(await readDay(today)).meals.find(item=>item.name==='menemen');
     assert.equal(menemen.confidenceReason,'Besin veya miktar fotoğraftan tahmin edildi.');
-    assert.match(await js("document.body.innerText"),/Güven düşük: Besin veya miktar fotoğraftan tahmin edildi/);
+    assert.doesNotMatch(await js("document.body.innerText"),/güven:? düşük|Besin veya miktar fotoğraftan tahmin edildi/i);
 
     const aiCalls=await js('window.foodAiPrompts.length');
     await fill('3 yumurta beyazı 100 gram çiğ pirinç 500 gram çiğ tavuk');
@@ -248,6 +249,10 @@ test('Chromium: bileşenler, geçmiş düzeltmesi ve yemek fotoğrafında USDA e
     assert.match(dinner[2].note,/derisiz fırın tavuk göğsü referansı/);
     assert.equal(dinner[4].sodium,775.16);
 
+    await click('[data-a="medit"][data-ix="'+(existing+2)+'"]');
+    const chickenEdit=await js("document.querySelector('[data-f=mupdate]').innerText");
+    assert.match(chickenEdit,/USDA/);
+    assert.doesNotMatch(chickenEdit,/Pişirme yöntemi belirtilmediği için/);
     await click('[data-a="medit"][data-ix="'+(existing+1)+'"]');
     await js(`{const form=document.querySelector('[data-f="mupdate"]');form.elements.g.value='300';form.requestSubmit();}`);
     await until(async()=> (await readDay(today)).meals[existing+1].kcal===1053);
@@ -260,7 +265,7 @@ test('Chromium: bileşenler, geçmiş düzeltmesi ve yemek fotoğrafında USDA e
     assert.deepEqual((await readDay(today)).meals.slice(existing).map(item=>[item.g,Number(item.kcal.toFixed(2))]),
       [[15,132.6],[300,1053],[600,990],[90,46.8],[2,0]]);
     assert.match(await js("document.body.innerText"),/1053/);
-    assert.match(await js("document.body.innerText"),/Güven orta: Pişirme yöntemi belirtilmediği için/);
+    assert.doesNotMatch(await js("document.body.innerText"),/güven:? (orta|düşük)|Pişirme yöntemi belirtilmediği için/i);
 
     await fill('300 g fırında tavuk göğsü');
     await click('[data-a="analyze"]');

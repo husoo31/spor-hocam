@@ -1021,10 +1021,6 @@ function foodConfidenceReason(food){
   if(!food.foodId)return 'Bu besine uyan doğrulanmış bir kaynak bulunamadı.';
   return 'Besin veya porsiyon bilgisi kesinleşmedi.';
 }
-function foodConfidenceNote(food,showLabel=true){
-  const reason=foodConfidenceReason(food);
-  return reason?`<div class="small mut">${showLabel?`Güven ${esc(food.conf)}: `:''}${esc(reason)}</div>`:'';
-}
 function savedFoodPreview(item){
   if(item.hasQuantity&&!item.g)return null;
   const matches=S.lib.filter(x=>foodNameKey(x.name)===foodNameKey(item.name));
@@ -2049,16 +2045,19 @@ function viewToday(){
     <div class="btnrow" style="margin-top:8px"><button type="button" class="btn alt sm" data-a="manualopen">İptal</button><button class="btn sm">Önizle</button></div>
   </form>`;
   if(V.preview){
-    h+=`<div class="card" style="border-color:var(--pro)"><h3>Şunları buldum</h3><p class="small mut" style="margin:2px 0 0">Miktarı (g/ml) düzeltirsen değerler otomatik güncellenir.</p>${V.preview.map((i,ix)=>`<div class="pv">
+    h+=`<div class="card" style="border-color:var(--pro)"><h3>Şunları buldum</h3><p class="small mut" style="margin:2px 0 0">Miktarı (g/ml) düzeltirsen değerler otomatik güncellenir.</p>${V.preview.map((i,ix)=>{
+      const reason=foodConfidenceReason(i);
+      return `<div class="pv">
       <div class="row"><b class="grow">${esc(i.name)}</b><button class="ghost" data-a="pdel" data-ix="${ix}" aria-label="Çıkar">✕</button></div>
       <div class="mut small">${esc(i.qty)}</div>
       ${i.photo?`<div class="small mut">📸 Fotoğraftan tahmin${i.range?`: ${r0(i.range[0])}–${r0(i.range[1])} g aralığında`:''}. Tartıyla ya da ölçüyle doğrulayıp miktarı düzeltirsen değerler güncellenir.</div>`:''}
       <div class="row" style="align-items:flex-end;margin-top:6px"><div style="width:96px"><label for="pg${ix}">Miktar (${['USDA','CoFID'].includes(i.basis)?'g':'g/ml'})</label><input id="pg${ix}" data-i="pg" data-ix="${ix}" inputmode="decimal" value="${esc(i.gramsInput??i.g)}" aria-invalid="${!!i.invalidGrams}"></div><div class="grow num" id="pvs-${ix}">${pvLine(i)}</div></div>
       <div style="margin-top:6px">${confChip(i.conf,i.basis)}<button class="chip" data-a="plib" data-ix="${ix}" ${i.saved?'disabled':''}>${i.saved?'⭐ kaydedildi':'⭐ Ürünlerime kaydet'}</button></div>
-      ${foodConfidenceNote(i,false)}
+      ${reason?`<div class="small mut">${esc(reason)}</div>`:''}
       ${i.ref?(i.useRef?`<div class="small" style="margin-top:6px">📚 <b>${esc(i.ref.source)}</b>: ${esc(i.ref.name)}${i.missing?` <span class="mut">· kaynağın vermediği besinler toplama katılmaz</span>`:''}</div>`
         :`<div class="small" style="margin-top:6px">📚 Aday: ${esc(i.ref.source)} · ${esc(i.ref.name)}. Ürün ve hazırlama şekli aynıysa seç. <button class="chip" data-a="palt" data-ix="${ix}">Referans değerini kullan</button></div>`):''}
-      ${i.note&&i.note!==foodConfidenceReason(i)?`<div class="small mut">${esc(i.note)}</div>`:''}${i.flags.map(f=>`<div class="flag">⚠ ${esc(f)}</div>`).join('')}</div>`).join('')}
+      ${i.note&&i.note!==reason?`<div class="small mut">${esc(i.note)}</div>`:''}${i.flags.map(f=>`<div class="flag">⚠ ${esc(f)}</div>`).join('')}</div>`;
+    }).join('')}
     <div class="mut small" style="margin-top:4px" id="pvt">${pvTotal(V.preview)}</div>
     ${V.pnotes.length?`<div class="small" style="margin-top:8px"><b>Doğrulama düzeltmeleri:</b><br>${V.pnotes.map(esc).join('<br>')}</div>`:''}
     <div class="row" style="margin-top:10px"><button class="btn alt grow" data-a="pcancel">İptal</button><button class="btn grow" data-a="padd">${dlabel(d)} ekle</button></div></div>`;
@@ -2072,10 +2071,10 @@ function viewToday(){
       const sub=sumNutrition(items,MACROS);
       h+=`<div class="card"><div class="row between"><h3>${gn}</h3><span class="mut small num">${r0(sub.kcal)} kcal · ${nutrientText(sub.protein)}g protein</span></div>${items.map(m=>{
         const ed=V.edit===m.ix;
-        return `<div class="meal"><div class="grow"><div>${esc(m.name)}</div><div class="mut small">${esc(m.qty||'')} · P ${nutrientText(m.protein)}g K ${nutrientText(m.carbs)}g Y ${nutrientText(m.fat)}g</div>${foodConfidenceNote(m)}</div><b class="num">${m.kcal===undefined?'–':r0(num(m.kcal))}</b><button class="ghost" data-a="medit" data-ix="${m.ix}" aria-label="Düzenle">✎</button><button class="ghost" data-a="mdel" data-ix="${m.ix}" aria-label="Sil">✕</button></div>
+        return `<div class="meal"><div class="grow"><div>${esc(m.name)}</div><div class="mut small">${esc(m.qty||'')} · P ${nutrientText(m.protein)}g K ${nutrientText(m.carbs)}g Y ${nutrientText(m.fat)}g</div></div><b class="num">${m.kcal===undefined?'–':r0(num(m.kcal))}</b><button class="ghost" data-a="medit" data-ix="${m.ix}" aria-label="Düzenle">✎</button><button class="ghost" data-a="mdel" data-ix="${m.ix}" aria-label="Sil">✕</button></div>
         ${ed?`<form class="grid2" data-f="mupdate" style="padding:0 0 10px"><input type="hidden" name="ix" value="${m.ix}">
           ${quantity(m.g)?`<label>Miktar (${['USDA','CoFID'].includes(m.basis)?'g':'g/ml'})<input name="g" inputmode="decimal" value="${esc(m.g)}" required></label>`:''}
-          ${m.foodId?`<div class="small mut">${esc(m.basis||'')}${m.note?`<br>${esc(m.note)}`:''}</div>`:MACROS.map(k=>`<label>${esc(LB[k][0])}<input name="${k}" inputmode="decimal" value="${esc(m[k]===undefined?'':r2(num(m[k])))}"></label>`).join('')}
+          ${m.foodId?`<div class="small mut">${esc(m.basis||'')}</div>`:MACROS.map(k=>`<label>${esc(LB[k][0])}<input name="${k}" inputmode="decimal" value="${esc(m[k]===undefined?'':r2(num(m[k])))}"></label>`).join('')}
           ${canCorrectMeal(m)?`<button type="button" class="btn alt sm" data-a="mreference" data-ix="${m.ix}">Standart referansı kontrol et</button>`:''}
           <button class="btn sm" style="grid-column:1/-1">Kaydet</button></form>`:''}`;
       }).join('')}</div>`;
@@ -2911,7 +2910,7 @@ function admDayView(){
       <div class="mut small" style="margin-top:10px">💧 ${(ww/1000).toFixed(2).replace('.',',')} L${wgoal?` / ${(wgoal/1000).toFixed(1).replace('.',',')} L`:''}${day.weight?` · ⚖ ${f1(day.weight)} kg`:''}</div></div>`;
     MEAL_TYPES.forEach(gn=>{
       const items=meals.filter(m=>m.type===gn);if(!items.length)return;
-      h+=`<div class="card"><div class="row between"><h3>${gn}</h3><span class="mut small num">${r0(sumNutrition(items,['kcal']).kcal)} kcal</span></div>${items.map(m=>`<div class="meal"><div class="grow"><div>${esc(m.name)}</div><div class="mut small">${esc(m.qty||'')} · P ${nutrientText(m.protein)}g K ${nutrientText(m.carbs)}g Y ${nutrientText(m.fat)}g${m.basis?' · '+esc(m.basis):''}</div>${foodConfidenceNote(m)}</div><b class="num">${m.kcal===undefined?'–':r0(num(m.kcal))}</b></div>`).join('')}</div>`;
+      h+=`<div class="card"><div class="row between"><h3>${gn}</h3><span class="mut small num">${r0(sumNutrition(items,['kcal']).kcal)} kcal</span></div>${items.map(m=>`<div class="meal"><div class="grow"><div>${esc(m.name)}</div><div class="mut small">${esc(m.qty||'')} · P ${nutrientText(m.protein)}g K ${nutrientText(m.carbs)}g Y ${nutrientText(m.fat)}g${m.basis?' · '+esc(m.basis):''}</div></div><b class="num">${m.kcal===undefined?'–':r0(num(m.kcal))}</b></div>`).join('')}</div>`;
     });
     const sups=Object.values(day.sup||{});
     if(sups.length)h+=`<div class="card"><h3>Takviyeler</h3>${sups.map(s=>`<div class="meal"><div class="grow">${esc(s.name)}</div><b class="num">${s.c} doz</b></div>`).join('')}</div>`;
