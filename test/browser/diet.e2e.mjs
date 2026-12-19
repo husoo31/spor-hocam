@@ -42,13 +42,13 @@ try {
   await page.goto(base);
   const nav=name=>page.locator('.tabs').getByRole('button',{name,exact:true});
   const remaining=page.locator('.hero .big');
-  assert.equal(await remaining.textContent(),'2.400kcal');
+  assert.equal(await remaining.textContent(),'2.650kcal');
   const mealText=page.locator('[data-i=food]');
   const analyze=page.getByRole('button',{name:'Kaloriyi hesapla'});
   const estimate=page.locator('.pv');
   for(const [input,badge,reason] of [
-    ['100 g çiğ basmati pirinç','güven: yüksek · CoFID'],
-    ['çiğ basmati pirinç','güven: orta · CoFID',/tipik porsiyon 100 g varsayıldı/],
+    ['100 g çiğ pirinç','güven: yüksek · USDA'],
+    ['çiğ pirinç','güven: orta · USDA',/tipik porsiyon 100 g varsayıldı/],
   ]){
     await mealText.fill(input);
     await analyze.click();
@@ -56,20 +56,67 @@ try {
     if(reason)await estimate.getByText(reason).waitFor();
     await page.locator('[data-a=pcancel]').click();
   }
-  await page.route('**/api/lookup',route=>route.fulfill({json:{results:[]}}));
+  const packaged={id:'off:08690000000017',source:'Open Food Facts',name:'Ülker Çikolatalı Gofret',
+    per100:{kcal:520,protein:6,carbs:60,fat:28}};
+  const cheese={id:'off:08682214707146',source:'Open Food Facts',name:'Tam Yağlı Taze Kaşar Peyniri',
+    per100:{kcal:352,protein:24.5,carbs:2.2,fat:26}};
+  await page.route('**/api/lookup',route=>{
+    const request=route.request().postDataJSON();
+    const name=request.direct&&request.items[0]?.name;
+    const ref=name===packaged.name?{accepted:true,profile:packaged,servingG:36}:
+      name==='Kaşar peyniri'?{accepted:true,profile:cheese,note:'Tür için bir Open Food Facts örneği kullanıldı: Mis.'}:null;
+    return route.fulfill({json:{results:ref?[{ix:0,ref}]:[]}});
+  });
+  let aiCalls=0;
   let labelCalories=100;
   await page.route('**/api/ai',route=>{
-    const label=route.request().postDataJSON().images?.length;
+    aiCalls++;
+    const {images,prompt}=route.request().postDataJSON();
+    if(prompt.includes('yarım yağlı kaşar'))return route.fulfill({status:503,json:{code:'ai_disabled',error:'Yapay zekâ kullanılamıyor.'}});
+    const label=images?.length;
     return route.fulfill({json:{json:{items:[{
       name:label?'Etiketteki besin':'Menemen',g:100,conf:'yüksek',basis:label?'etiket':'tahmin',
       per100:{kcal:label?labelCalories:100,protein:5,carbs:20,fat:0},
     }]}}});
   });
+  await mealText.fill('50 g Ülker Çikolatalı Gofret');
+  await analyze.click();
+  await estimate.getByText('güven: orta · Open Food Facts',{exact:true}).waitFor();
+  assert.match(await estimate.locator('#pvs-0').innerText(),/^260 kcal/);
+  assert.equal(aiCalls,0);
+  await page.locator('[data-a=pcancel]').click();
+  await mealText.fill('2 dilim Ülker Çikolatalı Gofret');
+  await analyze.click();
+  await estimate.getByText(/Bu ölçünün gramajı kaynakta bulunamadı/).waitFor();
+  assert.equal(await estimate.locator('#pg0').getAttribute('aria-invalid'),'true');
+  assert.equal(aiCalls,0);
+  await page.locator('[data-a=pcancel]').click();
+  for(const [grams,kcal] of [[40,141],[80,282]]){
+    await mealText.fill(`${grams} g kaşar peyniri`);
+    await analyze.click();
+    await estimate.getByText('güven: orta · Open Food Facts',{exact:true}).waitFor();
+    await estimate.getByText('Neden orta?',{exact:true}).waitFor();
+    await estimate.getByText(/örneği kullanıldı: Mis/).waitFor();
+    assert.equal(await estimate.locator('#pg0').inputValue(),String(grams));
+    assert.match(await estimate.locator('#pvs-0').innerText(),new RegExp(`^${kcal} kcal`));
+    assert.equal(aiCalls,0);
+    await page.locator('[data-a=pcancel]').click();
+  }
   await mealText.fill('menemen');
   await analyze.click();
   await estimate.getByText('güven: düşük · tahmin',{exact:true}).waitFor();
-  await estimate.getByText('Bu besine uyan doğrulanmış bir kaynak bulunamadı.',{exact:true}).waitFor();
+  await estimate.getByText('Neden düşük?',{exact:true}).waitFor();
+  await estimate.getByText('Uygun USDA veya Open Food Facts kaydı bulunamadı. Değerler yapay zekâ tahmini.',{exact:true}).waitFor();
+  assert.equal(aiCalls,1);
   await page.locator('[data-a=pcancel]').click();
+  await mealText.fill('40 g yarım yağlı kaşar');
+  await analyze.click();
+  const manual=page.locator('[data-f=manualfood]');
+  await manual.waitFor();
+  assert.equal(await manual.locator('[name=g]').inputValue(),'40');
+  assert.match(await manual.locator('[name=name]').inputValue(),/yarım yağlı kaşar/i);
+  assert.equal(aiCalls,2);
+  await manual.getByRole('button',{name:'İptal'}).click();
   await mealText.fill('');
   await page.locator('[data-i=fimg][data-kind=label]').setInputFiles(new URL('../../public/icon-192.png',import.meta.url).pathname);
   await page.locator('[data-a=imgdel][data-k=fimgs]').waitFor();
@@ -121,7 +168,7 @@ try {
 
   await nav('Diyet').click();
   assert.equal(await page.getByRole('heading',{name:'Haftalık menü'}).count(),0);
-  await foods.getByLabel('Yediğin besini ara').fill('basmati');
+  await foods.getByLabel('Yediğin besini ara').fill('çiğ pirinç');
   await foods.getByRole('button',{name:'Ara',exact:true}).click();
   await foods.getByRole('button',{name:'Seç',exact:true}).first().click();
   const foodForm=foods.locator('form[data-f=dietfood]');
@@ -264,28 +311,63 @@ try {
   const normalDay={weight:90,meals:[{type:'Öğle',kcal:500,protein:20,carbs:60,fat:20}],sup:{x:{c:2,n:{kcal:60,protein:12,carbs:3,fat:0}}}};
   assert.ok((await page.request.put(base+'/api/docs/'+month,{headers,data:{data:{days:{[today]:normalDay}}}})).ok());
   await page.reload();
-  assert.equal(await remaining.textContent(),'1.780kcal');
+  assert.equal(await remaining.textContent(),'2.030kcal');
   assert.match(await page.locator('.hero').textContent(),/harcama ~2430/);
-  const needsBase={...core,prefs:{...core.prefs,burnBase:true}};
-  assert.ok((await page.request.put(base+'/api/docs/core',{headers,data:{data:needsBase}})).ok());
-  await page.reload();
-  assert.equal(await remaining.textContent(),'1.780kcal');
   await nav('Ayarlar').click();
-  const goalSave=page.waitForResponse(r=>r.url().endsWith('/api/docs/core')&&r.request().method()==='PUT');
-  await page.getByRole('button',{name:'Hedeflerimi hesapla',exact:true}).click();
-  assert.ok((await goalSave).ok());
+  await page.locator('[data-a=sub][data-s=health]').click();
+  await page.getByText(/o günün kalan kalorisine otomatik eklenir/).waitFor();
+  assert.equal(await page.locator('[data-a=burnbase], [data-a=applyburnbase]').count(),0);
   const saved=await (await page.request.get(base+'/api/docs')).json();
-  const goal=saved.docs.find(doc=>doc.id==='core').data.goals;
-  assert.equal(goal.bmr,1848);
-  assert.equal(goal.tdee,2217);
-  assert.equal(goal.burnBase,true);
-  assert.equal(goal.protein*4+goal.carbs*4+goal.fat*9,goal.kcal);
+  const savedGoals=saved.docs.find(doc=>doc.id==='core').data.goals;
+  assert.equal(savedGoals.kcal,2400);
+  assert.equal(savedGoals.burnBase,false);
   await nav('Bugün').click();
-  assert.equal(await remaining.textContent(),(goal.kcal-620+250).toLocaleString('tr-TR')+'kcal');
-  assert.match(await page.locator('.hero').textContent(),/harcama ~2467/);
+  assert.equal(await remaining.textContent(),'2.030kcal');
+  assert.equal((await rpc()).plan.id,deadlinePlan.id);
+
+  const keyResponse=await page.request.post(base+'/api/sync-key',{headers,data:{}});
+  assert.ok(keyResponse.ok());
+  const {key}=await keyResponse.json();
+  const {user}=await (await page.request.get(base+'/api/me')).json();
+  const pullKey='spor-hocam:'+user.id+':health-pull';
+  const beginPull=async()=>{
+    const {sync}=await (await page.request.get(base+'/api/burn')).json();
+    await page.evaluate(({key,sync})=>{
+      localStorage.setItem(key,JSON.stringify({started:Date.now(),last:sync.last,receipt:sync.receipt?.at}));
+    },{key:pullKey,sync});
+  };
+  const sendActive=async kcal=>{
+    const result=await page.request.post(base+'/api/health-sync',{headers:{Authorization:'Bearer '+key},data:{date:today,kcal}});
+    assert.ok(result.ok(),await result.text());
+  };
+  await beginPull();
+  await page.goto(base+'/?health-return=success');
+  await banner.getByText('Sağlık’tan aktif enerji bekleniyor…',{exact:true}).waitFor();
+  let polls=0;
+  await page.waitForResponse(r=>r.url().endsWith('/api/burn')&&++polls===4,{timeout:15000});
+  await sendActive(400);
+  await banner.getByText('Bugün için 400 kcal aktif enerji alındı.',{exact:true}).waitFor();
+  assert.equal(await remaining.textContent(),'2.180kcal');
+  assert.match(await banner.innerText(),/Net\s+220/);
+  await page.getByRole('region',{name:'Günlük özet'}).getByText('Net 220 kcal',{exact:true}).waitFor();
+  assert.equal(new URL(page.url()).searchParams.has('health-return'),false);
+  await beginPull();
+  await sendActive(0);
+  await page.goto(base+'/?health-return=success');
+  await banner.getByText('Sağlık 0 kcal gönderdi. Var olan aktif enerji kaydı korundu.',{exact:true}).waitFor();
+  assert.equal(await remaining.textContent(),'2.180kcal');
+  await sendActive(400);
+  await beginPull();
+  await page.goto(base+'/?health-return=cancel');
+  await banner.getByText('Sağlık eşitlemesi iptal edildi.',{exact:true}).waitFor();
+  assert.equal(await remaining.textContent(),'2.180kcal');
+  await nav('Analiz').click();
+  await page.getByRole('heading',{name:'Günlük kalori (yenen − yakılan)',exact:true}).waitFor();
+  const afterSync=await (await page.request.get(base+'/api/docs')).json();
+  assert.deepEqual(afterSync.docs.find(doc=>doc.id==='core').data.goals,savedGoals);
   assert.equal((await rpc()).plan.id,deadlinePlan.id);
   assert.deepEqual(issues,[]);
-  console.log('PASS mobile wizard, food search, portion tracking, check-in, pause/resume, weekly approval and admin toggle');
+  console.log('PASS mobile nutrition, diet controls, late Health sync, calorie balance and zero-value protection');
 }finally{
   await browser?.close();
   if(server.exitCode===null){const ended=once(server,'exit');server.kill();await ended}

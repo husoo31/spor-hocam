@@ -12,7 +12,7 @@ import { createLocalFoods } from './localfoods.js';
 import { createFoodProfiles } from './foodprofiles.js';
 import { createDietStore } from './diet-store.js';
 import { DietError } from './diet-engine.js';
-import { energyCheck, portionNutrition, quantity } from './public/nutrition.js';
+import { energyCheck, plausibleProfile, portionNutrition, quantity } from './public/nutrition.js';
 import { parseSegments, buildNights, mergeNights } from './sleep.js';
 import { generateVapid, sendWebPush, endpointAllowed, fromB64u } from './webpush.js';
 import { dueReminders, validTz } from './pushrules.js';
@@ -984,56 +984,117 @@ async function handleStatus(req, res) {
   return send(res, 200, { ...(await statusRun), chain });
 }
 
-const referenceWords = name => String(name??'').normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}]+/gu)||[];
+const referenceWords = name => String(name??'').toLocaleLowerCase('tr').replace(/ı/g,'i')
+  .normalize('NFD').replace(/\p{M}/gu,'').match(/[\p{L}\p{N}]+/gu)||[];
 const referenceNameKey = name => referenceWords(name).sort().join(' ');
+const offNameKey = name => referenceNameKey(String(name || '').replace(/\b\d+(?:[.,]\d+)?\s*(?:g|gr|kg|ml|cl|l)\b/giu, ' '));
+const offExactName = (candidate, key) => {
+  if (!candidate.brand || !key) return false;
+  const brand = referenceWords(candidate.brand);
+  return (candidate.names || [candidate.name]).some(name => offNameKey(`${candidate.brand} ${name}`) === key ||
+    (offNameKey(name) === key && brand.every(word => referenceWords(name).includes(word))));
+};
+function kasarStyle(name) {
+  const match = /^(.*?)\b(?:kasar|kashar)(?: peynir(?:ini|i)?)?$/.exec(name);
+  if (!match) return null;
+  const fat = /\b(?:tam yagli|yarim yagli|az yagli|yagsiz)\b/.exec(match[1])?.[0];
+  const aging = /\b(?:taze|eski|olgunlastirilmis)\b/.exec(match[1])?.[0];
+  return match[1].replace(fat || '', '').replace(aging || '', '').trim() ? null : {fat, aging};
+}
+const agedKasar = style => ['eski','olgunlastirilmis'].includes(style);
+function offKasarExample(products, typed) {
+  return products.find(product => {
+    if (!product.brand || !plausibleProfile(product.per100) || energyCheck(product.per100)?.flagged ||
+        !/^\d{8,14}$/.test(product.id)) return false;
+    const name = referenceWords(product.name).join(' ');
+    const brand = referenceWords(product.brand).join(' ');
+    const style = kasarStyle(name.startsWith(brand + ' ') ? name.slice(brand.length + 1) : name);
+    if (!style) return false;
+    const sameFat = typed.fat ? typed.fat === style.fat : !style.fat || style.fat === 'tam yagli';
+    const sameAging = typed.aging === 'taze' ? style.aging === 'taze' : agedKasar(typed.aging) === agedKasar(style.aging);
+    return sameFat && sameAging;
+  });
+}
 
 async function handleLookup(req, res, user) {
   const body = await readBody(req, 200000);
   const items = Array.isArray(body.items) ? body.items.slice(0, 8) : [];
+  const direct = body.direct === true;
   lookupLimit(user.id, 30);
   let offSearches = 0;
   const out = [];
   for (const it of items) {
     if (!it || typeof it !== 'object') continue;
-    const barcode = String(it.barcode || '').replace(/\D/g, '');
-    let found = null, why = null, exact = false;
-    try {
-      if (barcode.length >= 8 && barcode.length <= 14) {
-        const prod = await ref.offBarcode(barcode);
-        if (prod) found = prod;
-        else why = 'barcode_not_found';
-      }
-      const local = !found && !barcode && !it.brand && localFoods.resolveName(it.name);
-      const profile = local && foodProfiles.remember(local);
+    const barcode = String(it.barcode || '').replace(/\D/g, '').slice(0, 15);
+    const name = String(it.name || '').slice(0, 120);
+    const brand = String(it.brand || '').slice(0, 60);
+    const inputName = String(it.inputName || name).slice(0, 120);
+    const local = !barcode && !brand && localFoods.resolveName(name);
+    let found = null, why = null, exact = false, suggestion = '';
+    if (barcode) {
+      try { found = await ref.offBarcode(barcode); }
+      catch (e) { why = 'unavailable'; console.error('[ref]', e.message); }
+      if (!found && !why) why = 'barcode_not_found';
+    } else {
+      const profile = local?.source === 'USDA' && foodProfiles.remember(local);
       if (profile) {
         const terms = referenceWords(it.search).filter(word=>!STOP.has(word));
         const referenceTerms = new Set(referenceWords(local.referenceName));
         if (['boiled','roasted','fried','grilled','steamed','stewed','poached'].some(word=>referenceTerms.has(word))) referenceTerms.add('cooked');
-        const accepted = it.inferred !== true || terms.every(word=>referenceTerms.has(word));
+        const matchesInput = referenceNameKey(inputName) === referenceNameKey(name) || localFoods.resolveName(inputName)?.id === profile.id;
+        const accepted = it.inferred !== true || (matchesInput && terms.every(word=>referenceTerms.has(word)));
         out.push({ix:it.ix, ref:{...profile, profile, accepted, note:local.note}, why:null});
         continue;
       }
-      if (!found && !barcode && !it.brand && it.search && ref.usdaEnabled()) {
-        const cands = await ref.usdaCandidates(String(it.search));
-        const toks = String(it.search).toLowerCase().split(/[^a-z]+/).filter(t => t.length > 2 && !STOP.has(t));
-        const name = referenceNameKey(it.name);
-        const sameName = name ? cands.filter(candidate=>referenceNameKey(candidate.name)===name) : [];
-        exact = sameName.length === 1;
-        found = exact ? sameName[0] : pickBest(cands, toks);
-        if (!found) why = 'no_match';
-      } else if (!found && !barcode && it.brand && offSearches < 2) {
-        offSearches++;
-        const cands = await ref.offCandidates(`${it.brand} ${it.name || ''}`);
-        const toks = String(it.brand).toLowerCase().split(/[^\p{L}\d]+/u).filter(Boolean);
-        found = pickBest(cands, toks);
-        if (!found) why = 'no_match';
+      const terms = referenceWords(it.search).filter(word => !STOP.has(word));
+      const original = inputName === name ? local : localFoods.resolveName(inputName);
+      const translated = original?.source === 'CoFID' ? original.referenceName : '';
+      const query = direct ? translated || name : String(it.search || '');
+      if (!brand && query && ref.usdaEnabled()) {
+        try {
+          const candidates = await ref.usdaCandidates(query);
+          const keys = new Set([referenceNameKey(inputName)]);
+          if (translated && (direct || terms.every(word => referenceWords(translated).includes(word)))) {
+            keys.add(referenceNameKey(translated));
+          }
+          const sameName = candidates.filter(candidate => keys.has(referenceNameKey(candidate.name)));
+          exact = sameName.length === 1;
+          found = exact ? sameName[0] : direct ? null : pickBest(candidates, terms);
+        } catch (e) { why = 'unavailable'; console.error('[ref]', e.message); }
       }
-    } catch (e) { why = 'unavailable'; console.error('[ref]', e.message); }
+      if (!exact && name && (direct || brand)) {
+        try {
+          const typed = referenceWords(inputName).join(' ');
+          const genericKasar = direct && kasarStyle(typed);
+          const query = genericKasar && !genericKasar.fat && !genericKasar.aging ? 'kaşar peyniri' :
+            direct ? name : `${brand} ${name}`;
+          const key = offNameKey(direct ? inputName : it.inputName);
+          const catalog = catalogDb();
+          const stored = catalog ? searchCatalog(catalog, query, 20, 'off').map(item => ({...item, source:'off', id:item.code})) : [];
+          const matches = candidates => [...new Map(candidates.filter(item => offExactName(item, key))
+            .map(item => [String(item.id).padStart(14, '0'), item])).values()];
+          let matched = matches(stored), remote = [];
+          let example = genericKasar ? offKasarExample(stored, genericKasar) : undefined;
+          if (!matched.length && !example && (direct || offSearches < 2)) {
+            offSearches++;
+            remote = await ref.offCandidates(query);
+            matched = matches(remote);
+            if (genericKasar) example = offKasarExample(remote, genericKasar);
+          }
+          if (matched.length === 1) { found = matched[0]; exact = true; }
+          else if (example) {
+            found = example;
+            suggestion = `Tür için bir Open Food Facts örneği kullanıldı: ${example.brand} · ${example.name}. Ürün ve yağ oranı çeşitlere göre değişebilir.`;
+          }
+          else if (!found && !direct) found = pickBest(remote, referenceWords(brand));
+        } catch (e) { why = 'unavailable'; console.error('[ref]', e.message); }
+      }
+    }
     if (found) {
       const profile = foodProfiles.reference(found);
-      found = {...found, profile, per100:profile?.per100 || found.per100, accepted:!!(profile && (barcode || exact))};
+      found = profile ? {...found, profile, per100:profile.per100, accepted:!!(barcode || exact || suggestion), note:suggestion} : null;
     }
-    out.push({ ix: it.ix, ref: found, why });
+    out.push({ ix: it.ix, ref: found, why:found ? null : why || 'no_match' });
   }
   return send(res, 200, { results: out });
 }
@@ -1232,8 +1293,8 @@ async function verifyUserPassword(user, pw, ip) {
 // Biçim: { days: { 'YYYY-MM-DD': { kcal, steps?, src: 'sync' | 'manual', ts } }, last }
 const HEALTH_DOC = 'health';
 function readHealth(userId) {
-  try { const r = q.docGet.get(userId, HEALTH_DOC); const d = r ? JSON.parse(r.data) : {}; return { days: d.days || {}, last: d.last || null }; }
-  catch (e) { return { days: {}, last: null }; }
+  try { const r = q.docGet.get(userId, HEALTH_DOC); const d = r ? JSON.parse(r.data) : {}; return { days: d.days || {}, last: d.last || null, receipt: d.receipt || null }; }
+  catch (e) { return { days: {}, last: null, receipt: null }; }
 }
 const diet = createDietStore(db, foodProfiles, readHealth, today);
 const dietEnabled = () => getSetting('diet_enabled') === 'true';
@@ -1243,7 +1304,7 @@ function requireDiet() {
 function writeHealth(userId, h) {
   const days = {};
   Object.keys(h.days).sort().slice(-400).forEach(k => { days[k] = h.days[k]; });
-  q.putDoc.run(userId, HEALTH_DOC, JSON.stringify({ days, last: h.last }), Date.now());
+  q.putDoc.run(userId, HEALTH_DOC, JSON.stringify({ days, last: h.last, receipt: h.receipt }), Date.now());
 }
 // Kısayollar sayıyı "312,5 kcal" ya da "1.234,5" gibi metin olarak da gönderebilir
 function parseNum(v) {
@@ -1433,17 +1494,20 @@ async function handleApi(req, res, url) {
     const date = burnDate(b.date, 7);
     const stepsN = b.steps === undefined ? NaN : parseNum(b.steps);
     const h = readHealth(u.id);
+    const receivedAt = Date.now();
     let result = 'no_kcal';
     if (hasKcal || !hasSleep) {
+      const rounded = Math.round(kcal);
       result = 'saved';
       // Anahtar açıkken elle giriş kapalıdır; Sağlık'tan gelen değer, eskiden elle girilmiş olanın da üstüne yazar
-      if (kcal === 0) result = 'skipped_zero'; // kilitli telefonda Sağlık verisi okunamaz ve 0 gelebilir: dolu değeri ezme
+      if (rounded === 0) result = 'skipped_zero'; // kilitli telefonda Sağlık verisi okunamaz ve 0 gelebilir: dolu değeri ezme
       else {
-        h.days[date] = { kcal: Math.round(kcal), ...(Number.isFinite(stepsN) && stepsN >= 0 && stepsN <= 200000 ? { steps: Math.round(stepsN) } : {}), src: 'sync', ts: Date.now() };
-        h.last = Date.now();
-        writeHealth(u.id, h);
+        h.days[date] = { kcal: rounded, ...(Number.isFinite(stepsN) && stepsN >= 0 && stepsN <= 200000 ? { steps: Math.round(stepsN) } : {}), src: 'sync', ts: receivedAt };
+        h.last = receivedAt;
       }
     }
+    h.receipt = {at:receivedAt, date, result};
+    writeHealth(u.id, h);
     let sleep;
     if (hasSleep) {
       const { segs, skipped, unknown } = parseSegments(b.sleep, TZ);
@@ -1630,17 +1694,28 @@ async function handleApi(req, res, url) {
     const db = catalogDb();
     const qs = String(url.searchParams.get('q') || '').slice(0, 80);
     const limit = Math.max(1, Math.min(50, Math.floor(Number(url.searchParams.get('limit')) || 20)));
-    const standard = qs.trim().length >= 2 ? localFoods.searchProfiles(qs).slice(0, limit).map(p => {
+    const standard = qs.trim().length >= 2 ? localFoods.searchProfiles(qs).filter(p => p.source === 'USDA').slice(0, limit).map(p => {
       const profile = foodProfiles.remember(p);
       return profile && {id:profile.id, name:p.displayName || profile.name, src:'reference', per100:profile.per100, profile};
     }).filter(Boolean) : [];
     let items = [];
     try {
-      if (db && qs.trim().length >= 2 && standard.length < limit) items = searchCatalog(db, qs, limit - standard.length).map(item => {
+      if (db && qs.trim().length >= 2 && standard.length < limit) items = searchCatalog(db, qs, limit - standard.length, 'off').flatMap(item => {
         const profile = foodProfiles.catalog(item);
-        return {...item, per100:profile?.per100 || item.per100, profile};
+        return profile ? [{...item, per100:profile.per100, profile}] : [];
       });
     } catch (e) { console.error('[katalog] arama hatası:', e.message); }
+    if (url.searchParams.get('online') === '1' && qs.trim().length >= 2 && !standard.length && !items.length) {
+      try {
+        items = (await ref.offCandidates(qs)).flatMap(item => {
+          const profile = foodProfiles.barcodeProfile(item);
+          return profile ? [{...item, src:'off', per100:profile.per100, profile}] : [];
+        }).slice(0, limit);
+      } catch (e) {
+        console.error('[ref]', e.message);
+        throw new HttpError(503, 'ref_unavailable', 'Open Food Facts ürün araması şu anda yanıt vermiyor.');
+      }
+    }
     const seen = new Set();
     return send(res, 200, { items:[...standard, ...items].filter(item => {
       if (!item.profile) return true;
@@ -1662,7 +1737,7 @@ async function handleApi(req, res, url) {
     const b = await readBody(req, 20000);
     const text = typeof b.text === 'string' ? b.text.slice(0, 2000) : '';
     if (!text.trim()) throw new HttpError(400, 'bad_request', 'Metin boş.');
-    const result = localFoods.estimate(text, {strict:b.strict === true});
+    const result = localFoods.estimate(text, {strict:b.strict === true, usdaOnly:b.usdaOnly === true});
     result.items = result.items.map(item => {
       const profile = foodProfiles.remember(item.profile);
       const per100 = profile?.per100 || item.per100;
@@ -1679,7 +1754,8 @@ async function handleApi(req, res, url) {
     catch (e) { throw new HttpError(503, 'ref_unavailable', 'Open Food Facts şu an yanıt vermiyor, biraz sonra tekrar dene.'); }
     if (!prod) throw new HttpError(404, 'not_found', 'Bu barkod Open Food Facts veritabanında bulunamadı.');
     const profile = foodProfiles.barcodeProfile(prod);
-    if (profile) prod = {...prod, profile, per100:profile.per100};
+    if (!profile) throw new HttpError(422, 'reference_incomplete', 'Bu barkodun besin değerleri eksik veya tutarsız. Ürün adını ve miktarını yaz veya etiket fotoğrafını ekle.');
+    prod = {...prod, profile, per100:profile.per100};
     return send(res, 200, { product: prod });
   }
 
@@ -1718,7 +1794,7 @@ async function handleApi(req, res, url) {
 
   if (p === '/api/burn' && m === 'GET') {
     const h = readHealth(user.id);
-    return send(res, 200, { days: h.days, sync: { enabled: !!user.sync_hash, last: h.last } });
+    return send(res, 200, { days: h.days, sync: { enabled: !!user.sync_hash, last: h.last, receipt: h.receipt } });
   }
   if (p === '/api/sleep' && m === 'GET') {
     const s = readSleep(user.id);

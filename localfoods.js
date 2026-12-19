@@ -499,7 +499,7 @@ export function createLocalFoods({ file, verifiedFile = path.join(path.dirname(f
     });
     return [...new Map([...curated, ...foods].map(profile => [profile.id, profile])).values()];
   }
-  function estimate(text, { strict = false } = {}) {
+  function estimate(text, { strict = false, usdaOnly = false } = {}) {
     load();
     const items = [], unmatched = [], remaining = [], issues = [];
     const segments = estimateSegments(text);
@@ -518,8 +518,8 @@ export function createLocalFoods({ file, verifiedFile = path.join(path.dirname(f
       const shown = it.shown.charAt(0).toLocaleUpperCase('tr') + it.shown.slice(1);
       const rest = {text:seg, name:shown, hasQuantity:it.qty !== null, g:explicitGrams(it),
         ...(variableCheese.test(it.name) && {needsLabel:true})};
-      if (!profile || (strict && !plausibleProfile(profile.per100, profile.trace))) {
-        if (component) issues.push(`${shown} için bu hazırlama şekline ait doğrulanmış kayıt bulunamadı.`);
+      if (!profile || (usdaOnly && profile.source !== 'USDA') || (strict && !plausibleProfile(profile.per100, profile.trace))) {
+        if (component && !usdaOnly) issues.push(`${shown} için bu hazırlama şekline ait doğrulanmış kayıt bulunamadı.`);
         else { unmatched.push(shown); remaining.push(rest); }
         continue;
       }

@@ -61,7 +61,7 @@ let V={diet:dietDefault(),sys:{open:false,busy:false,data:null,err:''},tab:'toda
   chat:chatDefault(),
   stext:'',sbusy:false,serr:'',spreview:null,snotes:[],sedit:null,sf:{},hm:'',hmore:false,save:'',saveAt:'',
   st:'profile',smsg:null,newCode:null,am:'login',au:'',aerr:'',abusy:false,pending:null,
-  bc:{open:false,code:'',busy:false,err:''},fs:{open:false,q:'',res:null,info:null,err:''},manualFood:false,
+  bc:{open:false,code:'',busy:false,err:''},fs:{open:false,q:'',res:null,info:null,err:'',busy:false,online:false},manualFood:false,
   adm:{sub:'users',data:null,log:null,uid:null,ud:null,uTab:'day',date:addDays(TODAY,-1),temp:null,newInvite:null},accessLog:null};
 
 /* ---------- depolama: veritabanı (db, parçalı) + cihaz yedeği ---------- */
@@ -72,33 +72,81 @@ let HB={},HS={enabled:false,last:null};
 let SL={},SLM={last:null,info:null};
 const burnOf=d=>num((HB[d]||{}).kcal);
 const cacheBurn=()=>{try{localStorage.setItem(LSKEY+':burn',JSON.stringify({HB,HS,SL,SLM}))}catch(e){}};
+let burnLoadId=0;
 async function loadBurn(){
+  const id=++burnLoadId,user=AUTH.cur,key=LSKEY;
   try{
     const [j,s]=await Promise.all([api('/burn'),api('/sleep').catch(()=>null)]);
+    if(id!==burnLoadId||user!==AUTH.cur)return false;
     HB=j.days||{};HS=j.sync||{enabled:false,last:null};
     if(s){SL=s.days||{};SLM={last:s.last||null,info:s.info||null}}
     cacheBurn();
     return true;
   }catch(e){
-    try{const c=JSON.parse(localStorage.getItem(LSKEY+':burn')||'null');if(c){HB=c.HB||{};HS=c.HS||HS;SL=c.SL||{};SLM=c.SLM||SLM}}catch(x){}
+    if(id!==burnLoadId||user!==AUTH.cur)return false;
+    try{const c=JSON.parse(localStorage.getItem(key+':burn')||'null');if(c){HB=c.HB||{};HS=c.HS||HS;SL=c.SL||{};SLM=c.SLM||SLM}}catch(x){}
     return false;
   }
 }
 /* "Sağlık'tan çek" düğmesi: iPhone'daki Kısayollar uygulamasındaki bu adlı kısayolu çalıştırır; kısayol Sağlık'tan okuyup sunucuya gönderir */
 const SC_NAME='Spor Hocam Saglik';
 const isIOS=()=>/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
-let pullAt=0;
-async function burnRefresh(){
-  const before=JSON.stringify([HB,SL]);
-  const ok=await loadBurn();
-  if(!ok||JSON.stringify([HB,SL])===before)return false;
-  if(pullAt&&Date.now()-pullAt<600000){
-    pullAt=0;
-    const parts=[];if(burnOf(TODAY))parts.push('yakılan '+r0(burnOf(TODAY))+' kcal');if(SL[TODAY])parts.push('uyku '+fmtDur(SL[TODAY].asleep));
-    toast('Sağlık güncellendi'+(parts.length?': '+parts.join(' · '):''),true);
+let healthPull=null,healthMessage='',healthRetry=null,burnRefreshTask=null;
+function setHealthPull(pull){
+  clearTimeout(healthRetry);
+  healthPull=pull;
+  try{
+    if(pull)localStorage.setItem(LSKEY+':health-pull',JSON.stringify(pull));
+    else localStorage.removeItem(LSKEY+':health-pull');
+  }catch(e){}
+}
+function restoreHealthPull(){
+  const url=new URL(location.href),callback=url.searchParams.get('health-return');
+  if(callback){
+    for(const key of ['health-return','result','errorMessage','errorCode'])url.searchParams.delete(key);
+    history.replaceState(history.state,'',url);
   }
-  if(!V.burnEdit)render();
-  return true;
+  let pull;
+  try{pull=JSON.parse(localStorage.getItem(LSKEY+':health-pull')||'null')}catch(e){}
+  if(callback==='cancel'||callback==='error'){
+    setHealthPull(null);
+    healthMessage=callback==='cancel'?'Sağlık eşitlemesi iptal edildi.':'Sağlık kısayolu çalışmadı. Kısayolun adını ve Sağlık izinlerini kontrol et.';
+  }else if(pull&&Date.now()-pull.started<600000){
+    healthPull=pull;
+    void burnRefresh();
+  }
+}
+function burnRefresh(){
+  if(!AUTH.cur||!col||document.hidden)return Promise.resolve(false);
+  if(burnRefreshTask)return burnRefreshTask;
+  clearTimeout(healthRetry);
+  const user=AUTH.cur,before=JSON.stringify([HB,HS,SL,SLM]);
+  burnRefreshTask=loadBurn().then(ok=>{
+    if(user!==AUTH.cur)return false;
+    const changed=ok&&JSON.stringify([HB,HS,SL,SLM])!==before;
+    let message='';
+    if(healthPull){
+      const receipt=HS.receipt;
+      const saved=ok&&HS.last&&HS.last!==healthPull.last;
+      if(saved){
+        const date=Object.keys(HB).find(d=>HB[d]?.ts===HS.last)||receipt?.date;
+        message=date?`${dlabel(date)} için ${r0(burnOf(date))} kcal aktif enerji alındı.`:'Aktif enerji kaydı güncellendi.';
+      }else if(ok&&receipt&&receipt.at!==healthPull.receipt){
+        message=receipt.result==='skipped_zero'
+          ?HB[receipt.date]?'Sağlık 0 kcal gönderdi. Var olan aktif enerji kaydı korundu.':'Sağlık 0 kcal gönderdi. Kısayoldaki Aktif Enerji adımını kontrol et.'
+          :'Uyku verisi geldi. Kısayol aktif enerji göndermedi.';
+      }else if(Date.now()-healthPull.started>=60000){
+        message=ok?'Kısayoldan aktif enerji gelmedi. Kısayollar’daki Aktif Enerji adımını kontrol et.'
+          :'Sağlık kayıtları sunucudan okunamadı. Bağlantını kontrol et.';
+      }
+      if(message){setHealthPull(null);healthMessage=message}
+      else healthRetry=setTimeout(burnRefresh,2000);
+    }
+    if((changed||message)&&!V.burnEdit)render();
+    if(message)toast(message,true);
+    return ok;
+  }).finally(()=>{burnRefreshTask=null});
+  return burnRefreshTask;
 }
 const chunkN={};
 function coreObj(){
@@ -214,10 +262,10 @@ async function flush(){
 addEventListener('pagehide',()=>{clearTimeout(pt);flush()});
 document.addEventListener('visibilitychange',()=>{
   if(document.visibilityState==='hidden'){clearTimeout(pt);flush()}
-  else if(AUTH.cur&&col&&!dbErr){ // uygulamaya dönünce kısayoldan gelmiş yakılan kaloriyi al; kısayol hâlâ çalışıyorsa birkaç kez daha dene
-    burnRefresh().then(changed=>{if(!changed&&pullAt&&Date.now()-pullAt<600000){setTimeout(burnRefresh,2500);setTimeout(burnRefresh,6000)}});
-  }
+  else void burnRefresh();
 });
+addEventListener('focus',()=>void burnRefresh());
+addEventListener('pageshow',event=>{if(event.persisted)void burnRefresh()});
 
 const mon=d=>{const k=d.slice(0,7);const m=S.months[k]??(S.months[k]={});m.days=m.days||{};m.workouts=m.workouts||{};return m};
 const getDay=d=>{const m=mon(d);const x=m.days[d]??(m.days[d]={});if(!Array.isArray(x.meals))x.meals=[];return x};
@@ -240,7 +288,7 @@ const waterSum=d=>(getDayRO(d).water||[]).reduce((a,b)=>a+num(b),0);
 const waterGoal=()=>S.goals.water||r0(num(S.profile.weight)*35/50)*50||2500;
 
 /* ---------- hedef hesabı ---------- */
-// Yakılan kalori ayrıca eklendiği için (Apple Sağlık), "hareketsiz baz" seçiliyse aktivite çarpanı 1,2 alınır; aksi hâlde aktivite iki kez sayılırdı
+// Daha önce hareketsiz bazla kaydedilen hedeflerin tahmini harcama hesabı.
 const BASE_ACT=1.2;
 // güncel kilo: son 30 gündeki son tartı, yoksa profildeki kilo
 const curWeight=()=>{const a=weightPts(30);return a.length?a[a.length-1].v:num(S.profile.weight)};
@@ -250,8 +298,7 @@ function estimatedBmr(p,w,h,a){
   return {bmr:bmr||10*w+6.25*h-5*a+(p.sex==='m'?5:-161),fat:bmr?fat:null};
 }
 function calcGoals(){
-  const p=S.profile,w=curWeight(),h=num(p.height),a=num(p.age),burnBase=!!S.prefs.burnBase;
-  const act=burnBase?BASE_ACT:num(p.act);
+  const p=S.profile,w=curWeight(),h=num(p.height),a=num(p.age),act=num(p.act);
   if(!(w>0&&h>0&&a>0&&act>=1))return false;
   const bmr=estimatedBmr(p,w,h,a).bmr;
   if(!(bmr>0))return false;
@@ -264,7 +311,7 @@ function calcGoals(){
   const fat=r0(kcal*.25/9);
   const protein=Math.min(r0(w*(p.goal==='cut'?2:1.8)),Math.floor(carbsForEnergy(kcal,0,fat)));
   const carbs=carbsForEnergy(kcal,protein,fat);
-  S.goals={kcal,protein,carbs,fat,tdee:r0(tdee),bmr:r0(bmr),water:r0(w*35/50)*50,auto:true,burnBase};
+  S.goals={kcal,protein,carbs,fat,tdee:r0(tdee),bmr:r0(bmr),water:r0(w*35/50)*50,auto:true,burnBase:false};
   persist('core');return true;
 }
 function setCalorieGoal(kcal){
@@ -316,6 +363,7 @@ function pwCheck(pw,pw2,u){
   if(normU(pw)===normU(u))throw {message:'Şifre kullanıcı adıyla aynı olamaz.'};
 }
 async function enterApp(user){
+  clearTimeout(healthRetry);healthPull=null;healthMessage='';
   AUTH.cur=user;LSKEY='spor-hocam:'+user.id;col=colApi;dbErr=false;
   try{localStorage.setItem('spor-hocam-last',JSON.stringify(user))}catch(e){}
   S=defaultS();Object.keys(chunkN).forEach(k=>delete chunkN[k]);dirty.clear();
@@ -327,9 +375,11 @@ async function enterApp(user){
   applyTheme();
   setTimeout(pushInit,1500);
   Object.assign(V,{tab:S.goals.kcal?'today':'settings',st:'profile',date:TODAY,preview:null,pnotes:[],food:'',err:'',edit:null,undo:null,fimgs:[],simgs:[],spreview:null,sedit:null,coach:'',smsg:null,newCode:null,pending:null,aerr:''});
+  restoreHealthPull();
   chatBoot();
 }
 async function leaveApp(){
+  setHealthPull(null);healthMessage='';
   clearTimeout(pt);try{await flush()}catch(e){}
   try{if(PUSH.on&&PUSH.ep){await api('/push/unsubscribe',{method:'POST',body:{endpoint:PUSH.ep}});const r=await navigator.serviceWorker.ready,sb=await r.pushManager.getSubscription();if(sb)await sb.unsubscribe()}}catch(e){} // çıkış yapınca bu cihaza bildirim gelmesin
   PUSH.on=false;PUSH.ep='';
@@ -403,7 +453,7 @@ const FORMS={
     state.foodQuery=q;state.error='';state.foodDraft=null;state.foodResults=null;
     if(q.length<2){state.error='Arama için en az iki karakter yaz.';return}
     try{
-      const r=await api('/foods/search?q='+encodeURIComponent(q)+'&limit=16');
+      const r=await api('/foods/search?q='+encodeURIComponent(q)+'&limit=16&online=1');
       if(V.diet===state&&state.foodQuery.trim()===q)state.foodResults=r.items.flatMap(item=>item.profile?[{...item.profile,name:item.name}]:[]);
     }catch(error){if(V.diet===state&&state.foodQuery.trim()===q)state.error=errMsg(error)}
   },
@@ -997,7 +1047,7 @@ const nSummary=n=>`P ${nutrientText(n.protein)} · K ${nutrientText(n.carbs)} ·
 const foodNameKey=s=>String(s??'').trim().toLocaleLowerCase('tr').replace(/\s+/g,' ');
 const mealEvidence=meal=>meal.nutritionEvidence||nutritionEvidence(meal.basis,meal.foodId);
 const canCorrectMeal=meal=>!meal.nutritionCorrectionId&&quantity(meal.g)&&(!meal.foodId||String(meal.foodId).endsWith(':sr2018')||/\([^)]*(?:sarı|beyaz|akı)/iu.test(meal.name));
-const lookupMealText=text=>api('/offline-estimate',{method:'POST',body:{text,strict:true}});
+const lookupMealText=(text,usdaOnly=false)=>api('/offline-estimate',{method:'POST',body:{text,strict:true,usdaOnly}});
 function foodConfidenceReason(food){
   if(!['orta','düşük'].includes(food.conf))return '';
   if(food.invalidGrams)return 'Porsiyon miktarı doğrulanamadı.';
@@ -1018,19 +1068,24 @@ function foodConfidenceReason(food){
     :'Etiketteki değerler güvenle okunamadı.';
   if(food.ref&&!food.useRef)return 'Aday kaydın ürünle ve hazırlama şekliyle eşleşmesi doğrulanamadı.';
   if(food.photo||food.basis==='fotoğraf')return 'Besin veya miktar fotoğraftan tahmin edildi.';
-  if(!food.foodId)return 'Bu besine uyan doğrulanmış bir kaynak bulunamadı.';
+  if(food.referenceUnavailable)return 'Bir besin kaynağına ulaşılamadı. Değerler yapay zekâ tahmini.';
+  if(!food.foodId)return 'Uygun USDA veya Open Food Facts kaydı bulunamadı. Değerler yapay zekâ tahmini.';
   return 'Besin veya porsiyon bilgisi kesinleşmedi.';
+}
+function foodPreviewReason(food){
+  const reason=foodConfidenceReason(food);
+  return reason?`<b>Neden ${esc(food.conf)}?</b> <span>${esc(reason)}</span>`:'';
 }
 function savedFoodPreview(item){
   if(item.hasQuantity&&!item.g)return null;
-  const matches=S.lib.filter(x=>foodNameKey(x.name)===foodNameKey(item.name));
+  const matches=S.lib.filter(x=>/^(usda|off):/.test(x.foodId)&&foodNameKey(x.name)===foodNameKey(item.name));
   if(matches.length!==1)return null;
   const saved=matches[0],g=quantity(saved.g);
   if(!g)return null;
   const per100=saved.per100||scaleNutrition(nutrientValues(saved.n),100/g);
   return toPreviewFood({...saved,g:item.g||g,per100,basis:saved.basis||'kayıtlı ürün'});
 }
-function foodPrompt(txt,nLabel,nMeal){
+function foodPrompt(txt,nLabel,nMeal,knownNames=[]){
   const imgTxt=nLabel?`\nEkte ${nLabel} adet ürün besin değeri etiketi fotoğrafı var. Değerleri etiketten OKU (etikette hem 100 g hem porsiyon sütunu varsa 100 g sütununu kullan; yüzde yazıyorsa değil, miktarı al). Bu ürün için basis="etiket", conf="yüksek" yaz. Okuyamadığın değeri uydurma, null bırak. Gramajı kullanıcının yazdığı miktardan al; yazmadıysa etiketteki porsiyon gramajını kullan.\n`:'';
   const mealTxt=nMeal?`\nEkte ${nMeal} adet YEMEK FOTOĞRAFI var (tabak/porsiyon fotoğrafı; besin etiketi değil). Fotoğraftan şu sırayla çalış:
 a) Görünen her yiyecek ve içecek için AYRI kalem çıkar; sos, yağ, peynir, ekmek, tatlandırıcı, içecek gibi görünen eklemeleri de say. Görünmeyen ama olası malzemeler için (pişirme yağı, yemeğin içi/altı) makul varsayım yap ve note'a yaz.
@@ -1040,7 +1095,7 @@ d) Kullanıcı yazıyla gram ya da adet verdiyse yazıyı esas al; fotoğrafı y
 e) basis="fotoğraf" yaz. Porsiyon görsel tahmin olduğundan conf en fazla "orta"; yiyecek net tanınmıyorsa "düşük". Tanımadığın yiyeceği uydurma, note'a yaz.
 f) Paketli ürün görünüyor ve markası okunuyorsa brand alanına yaz; etiket/barkod görünmüyorsa tipik ürün değerlerini kullan ve conf="düşük" yap.
 `:'';
-  return `Sen titiz bir diyetisyen ve besin veri tabanı uzmanısın (USDA FoodData Central, TürKomp, ürün etiketleri). Görev: kullanıcının yazdığı yiyecek ve içecekleri tek tek ayır; her biri için porsiyon gramajını ve 100 g (içeceklerde 100 ml) başına besin değerlerini ver.
+  return `Kullanıcının yazdığı yiyecek ve içecekleri tek tek ayır. Referans kaydı eşleşmemiş kalemlerde porsiyon gramajını ve 100 g (içeceklerde 100 ml) başına besin değerlerini tahmin et. Bir tahmini doğrulanmış veri olarak sunma.
 
 Kurallar:
 1. Kullanıcı rakam yazdıysa (gram, kalori, etiket değeri) bunu aynen kullan, kendi tahminin ile değiştirme.
@@ -1053,6 +1108,7 @@ Kurallar:
 8. "search": USDA FoodData Central'da aranacak İngilizce, GENEL (markasız) besin adı; pişirme halini ekle (örn. "chicken breast cooked roasted", "rice white cooked", "egg whole boiled", "olive oil", "lentils cooked boiled"). Türk yemekleri ve karışık yemekler (menemen, mantı, lahmacun, çorba, börek vb.) ya da markalı ürünler için null yaz. "brand": markalı paketli ürünse marka ve ürün adı (örn. "Ülker Çikolatalı Gofret"), değilse null. "barcode": kullanıcı barkod numarası yazdıysa rakamları, yoksa null.
 9. İçeceklerde (enerji içeceği, kola, gazoz, meyve suyu, süt, ayran, kahve, çay vb.) değerler 100 ml başınadır ve "g" alanına yazılan hacmi ml olarak aynen yaz (250 ml → 250; 1 kutu → kutu boyu, örn. 330/500; 1 su bardağı → 200). Markanın çeşidini ayırt et: şekerli ile şekersiz/zero/light/ultra aynı değildir (şekersiz içecek ≈ 0-5 kcal/100 ml; şekerli kola/enerji içeceği ≈ 40-47 kcal/100 ml). Enerji içeceğinde kafein miktarını note'a yaz.
 ${imgTxt}${mealTxt}
+${knownNames.length?`Şu kalemlerin besin değerleri zaten referanstan bulundu: ${JSON.stringify(knownNames)}. Bu kalemlerde yalnızca adını ve porsiyon gramajını ver, per100 alanını boş bırak.`:''}
 Anahtarlar ve birimler: ${KEYDOC}.
 Sadece JSON döndür: {"items":[{"name":"kısa Türkçe ad","qty":"yazılan porsiyon","g":0,"conf":"orta","basis":"veri tabanı","note":"varsa kısa uyarı","gLow":0,"gHigh":0,"search":"chicken breast cooked roasted","brand":null,"barcode":null,"per100":{"kcal":0,"protein":0}}]} (per100 içinde yukarıdaki tüm anahtarlar bulunmalı).
 
@@ -1061,7 +1117,7 @@ Yazılan: ${txt||(nMeal&&!nLabel?'(yazı yok, yemek fotoğrafına bak)':'(yazı 
 function auditPrompt(txt,items,nMeal){
   return `Sen bağımsız bir besin değerleri denetçisisin. Aşağıda kullanıcının yazdığı metin ve bir asistanın çıkardığı JSON var. Her kalemi şu açılardan kontrol et; hatalıysa DÜZELT:
 (1) Gramaj, yazılan porsiyonla gerçekçi mi? (porsiyon abartısı ya da eksikliği en sık hatadır)
-(2) 100 g değerleri USDA / TürKomp ile uyumlu mu? Sık hatalar: pişmiş-çiğ karışması, eklenen yağ/şeker/sosun unutulması, mg-mcg birim hatası.
+(2) 100 g tahmini, verilen ürün ve hazırlanma şekliyle uyumlu mu? Sık hatalar: pişmiş-çiğ karışması, eklenen yağ/şeker/sosun unutulması, mg-mcg birim hatası.
 (3) kcal ≈ 4×protein + 4×karbonhidrat + 9×yağ (±%10).
 (4) Kullanıcının yazdığı rakamlar korunmuş mu?
 (5) Kalem sayısını DEĞİŞTİRME: yalnızca verilen kalemleri kontrol et ve aynı sayıda kalem döndür.${nMeal?'\n(6) Ekte yemek fotoğrafı var: gramajları fotoğraftaki tabak/kap ve referans nesnelerle karşılaştır; gerçekçi değilse düzelt ve gLow/gHigh aralığını koru ya da güncelle.':''}
@@ -1095,7 +1151,8 @@ function toPreviewFood(i){
   if(conf!=='düşük'&&incomplete)flags.unshift('Bazı temel besin değerleri eksik. Etiketi veya kaynağı kontrol et.');
   const basis=useRef?ref.source:(i.basis||'tahmin');
   return {name:String(i.name),qty:String(i.qty||''),g,range,photo,conf,basis,note:String(i.note||''),flags,per100,confidenceReason:i.confidenceReason,
-    invalidGrams:!parsedGrams,gramsInput:parsedGrams?undefined:String(i.g??''),inferredReference:i.inferredReference,energyMismatch:energy?.flagged,
+    invalidGrams:!parsedGrams,gramsInput:parsedGrams?undefined:String(i.g??''),inferredReference:i.inferredReference,
+    energyMismatch:energy?.flagged,referenceUnavailable:i.referenceUnavailable,
     n:portionNutrition(per100,g),saved:false,ref,useRef,foodId:useRef?ref.id:(i.foodId||null),nutritionTrace:trace,nutritionPartial:useRef?ref.partial:i.nutritionPartial,
     missing:useRef?MICRO_KEYS.filter(k=>per100[k]===undefined).length:0,raw:i};
 }
@@ -1126,7 +1183,7 @@ async function addShortcutMeal(record,library=false){
   let meal;
   try{
     if(grams&&!record.foodId&&(evidence==='estimate'||(evidence==='unknown'&&record.conf==='düşük'))){
-      const {items,issues,remaining}=await lookupMealText(`${grams} g ${record.name}`);
+      const {items,issues,remaining}=await lookupMealText(`${grams} g ${record.name}`,true);
       const item=items.length===1&&!issues?.length&&!remaining?.length&&items[0];
       if(item?.profile&&item.g===grams)meal=mealFromPreview(toPreviewFood(item),type);
     }
@@ -1754,7 +1811,7 @@ function goalCard(){
     if(Math.abs((S.goals.kcal||0)-c.kcal)>30){lines.push(`Şu anki hedefin ${S.goals.kcal||'–'} kcal.`);btns.push([c.kcal,'Günlük hedefimi '+c.kcal+' kcal yap'])}
     else lines.push('<span style="color:var(--fat)">✓ Günlük kalori hedefin bu hedef kiloya uygun.</span>');
   }
-  const measuredBase=snap.real-(usesSeparateActivity(S.goals,S.prefs.burnBase===true)?snap.avgBurn:0);
+  const measuredBase=snap.real-(usesSeparateActivity(S.goals)?snap.avgBurn:0);
   if(snap.real&&measuredBase>=num(S.goals.bmr)){
     const c2=mk(measuredBase);
     if(Math.abs(c2.kcal-(S.goals.kcal||0))>60){lines.push(`Tahmini harcamana göre önerilen: <b class="num">${c2.kcal} kcal</b>.`);btns.push([c2.kcal,'Harcamama göre '+c2.kcal+' kcal yap'])}
@@ -1892,31 +1949,40 @@ function injCard(){
       <button class="chip ${x.on?'on':''}" style="margin:0" data-a="injtog" data-id="${esc(x.id)}">${x.on?'İyileşti':'Tekrar aktif'}</button><button class="ghost" data-a="injdel" data-id="${esc(x.id)}" aria-label="Notu sil">✕</button></div>`).join(''):''}
     <div class="row" style="gap:6px;margin-top:12px;flex-wrap:wrap"><select id="injarea" aria-label="Bölge" style="flex:1;min-width:120px">${INJ_AREAS.map(a=>`<option>${a}</option>`).join('')}</select><input id="injnote" placeholder="not (örn. sağ, squat'ta sızlıyor)" maxlength="80" aria-label="Not" style="flex:2;min-width:140px" autocomplete="off"><button class="btn sm" data-a="injadd" style="min-width:64px">Ekle</button></div></div>`;
 }
-/* ---------- ürün arama: katalog (Open Food Facts toplu verisi + restoran menüleri; sunucuda tools/build-catalog.mjs ile kurulur) ---------- */
+/* ---------- USDA ve Open Food Facts ürün arama ---------- */
 function fsResHtml(){
   const F=V.fs;
-  if(F.err)return `<p class="small" style="color:var(--bad)">${esc(F.err)}</p>`;
+  if(F.busy)return '<p class="small mut" role="status">Open Food Facts’te aranıyor…</p>';
+  if(F.err)return `<p class="small" style="color:var(--bad)">${esc(F.err)}</p>${F.online?'<button class="chip" data-a="fsremote">Tekrar ara</button>':''}`;
   if(F.info===false&&!F.res?.length&&F.q.trim().length<2)return '<p class="small mut">Yerel besinleri burada arayabilir, paketli ürünler için barkod okutabilirsin.</p>';
   if(!F.res)return '';
-  if(!F.res.length)return F.q.trim().length<2?'':`<p class="small mut">“${esc(F.q)}” için sonuç yok. Yazıyla hesaplat ya da barkodu dene.</p>`;
+  if(!F.res.length)return F.q.trim().length<2?'':`<p class="small mut">“${esc(F.q)}” için sonuç yok.</p>${F.online
+    ?'<p class="small mut">Ürün adını yazıyla hesaplat veya barkodu dene.</p>'
+    :'<button class="chip" data-a="fsremote">Open Food Facts’te ara</button>'}`;
   return F.res.map((r,i)=>{
-    const p=r.per100,sg=r.servingG,title=r.src==='menu'?`${esc(r.restaurant)} · ${esc(r.name)}`:`${r.brand?esc(r.brand)+' · ':''}${esc(r.name)}`;
+    const p=r.per100,sg=r.servingG,title=`${r.brand?esc(r.brand)+' · ':''}${esc(r.name)}`;
     return `<div class="meal" style="align-items:center"><div class="grow"><div>${title}</div><div class="mut small num">100 g: ${r0(p.kcal)} kcal · P ${p.protein===undefined?'–':f1(p.protein)} · K ${p.carbs===undefined?'–':f1(p.carbs)} · Y ${p.fat===undefined?'–':f1(p.fat)}${sg?` · porsiyon ${r0(sg)} g ≈ ${r0(p.kcal*sg/100)} kcal`:''}${r.nutri?` · Nutri-Score ${esc(r.nutri.toUpperCase())}`:''}</div></div><button class="chip on" style="margin:0" data-a="fspick" data-ix="${i}">Ekle</button></div>`;
-  }).join('')+`<p class="note">${F.info&&F.info.total?`Katalog: ${F.info.total.toLocaleString('tr-TR')} ürün. `:''}Open Food Facts topluluk verisidir (ODbL); etiketle karşılaştır. Restoran değerleri zincirin yayımladığı porsiyon bilgisidir.</p>`;
+  }).join('')+'<p class="note">USDA FoodData Central ve Open Food Facts. Paketli ürün değerlerini etiketle karşılaştır.</p>';
 }
 function fsCard(){
   if(!V.fs.open)return '';
-  return `<div class="card"><div class="row between"><h3>🔎 Ürün ara</h3><button class="ghost" data-a="fsopen" aria-label="Kapat">✕</button></div><p class="mut small" style="margin:4px 0 8px">Marka, ürün ya da restoran adı yaz (örn. “ülker gofret”, “ayran”, “burger”). Ürünü ekleyince miktarı sen düzeltirsin.</p>
-    <input id="fsq" data-i="fsq" placeholder="Ürün ya da restoran ara…" value="${esc(V.fs.q)}" autocomplete="off" aria-label="Ürün ara"><div id="fsres" style="margin-top:8px">${fsResHtml()}</div></div>`;
+  return `<div class="card"><div class="row between"><h3>🔎 Ürün ara</h3><button class="ghost" data-a="fsopen" aria-label="Kapat">✕</button></div><p class="mut small" style="margin:4px 0 8px">Besin veya marka adı yaz. Ürünü seçince miktarını girebilirsin.</p>
+    <input id="fsq" data-i="fsq" placeholder="Besin veya marka ara…" value="${esc(V.fs.q)}" autocomplete="off" aria-label="Ürün ara"><div id="fsres" style="margin-top:8px">${fsResHtml()}</div></div>`;
 }
 const fsPaint=()=>{const el=document.getElementById('fsres');if(el)el.innerHTML=fsResHtml()};
 let fsT=null,fsReq=0;
-async function fsRun(){
+async function fsRun(online=false){
   const F=V.fs,q=F.q.trim();
-  if(q.length<2&&F.info!==null&&F.info!==undefined){F.res=null;fsPaint();return}
   const id=++fsReq;
-  try{const r=await api('/foods/search?q='+encodeURIComponent(q)+'&limit=20');if(id!==fsReq)return;F.res=q.length<2?null:r.items;F.info=r.catalog;F.err=''}
-  catch(e){if(id!==fsReq)return;F.err=errMsg(e)}
+  F.online=online;F.busy=online;F.err='';
+  if(q.length<2&&F.info!==null&&F.info!==undefined){F.res=null;F.busy=false;fsPaint();return}
+  if(online)fsPaint();
+  try{
+    const r=await api('/foods/search?q='+encodeURIComponent(q)+'&limit=20'+(online?'&online=1':''));
+    if(id!==fsReq||q!==F.q.trim())return;
+    F.res=q.length<2?null:r.items;F.info=r.catalog;
+  }catch(e){if(id!==fsReq||q!==F.q.trim())return;F.err=errMsg(e)}
+  F.busy=false;
   fsPaint();
 }
 
@@ -1950,8 +2016,8 @@ function sleepCard(d){
 function viewToday(){
   if(V.workoutMode)return viewWorkout();
   const g=S.goals,d=V.date,t=totals(d),day=getDayRO(d),meals=day.meals||[];
-  const burn=burnOf(d),bd=HB[d]||{},separate=usesSeparateActivity(g,S.prefs.burnBase===true);
-  const {compared,net,left,deficit,expenditure}=calorieBalance(t.kcal,burn,g,separate);
+  const burn=burnOf(d),bd=HB[d]||{};
+  const {compared,net,left,deficit,expenditure}=calorieBalance(t.kcal,burn,g);
   const over=left<0,pct=g.kcal?Math.max(0,Math.min(100,Math.round(compared/g.kcal*100))):0;
   // 0% mavi, hedefe yaklaştıkça sarı, %100'de kırmızı: halka doluluğu ve renk aynı veriyi anlatır.
   const ringColor=over?'var(--bad)':`hsl(${Math.round(210-pct*2.1)} 82% 52%)`;
@@ -1964,15 +2030,16 @@ function viewToday(){
   const trainingDays=weekDays.filter(x=>((liftOf(x)||{}).ex||[]).some(e=>(e.s||[]).some(s=>num(s.r)>0))).length;
   const history=liftHistory();
   const records=Object.values(history).filter(x=>{const current=x.s.filter(q=>q.d===d),before=x.s.filter(q=>q.d<d);return current.length&&before.length&&bestOf(current.flatMap(q=>q.sets))>Math.max(...before.map(q=>bestOf(q.sets)))}).length;
-  const overviewMetrics=[['Kalori',t.kcal,'kcal',g.kcal,'var(--carb)'],['Protein',t.protein,'g',g.protein,'var(--pro)'],['Su',waterSum(d),'ml',waterGoal(),'var(--water)']];
+  const overviewMetrics=[['Yenen kalori',t.kcal,'kcal',g.kcal,'var(--carb)'],['Protein',t.protein,'g',g.protein,'var(--pro)'],['Su',waterSum(d),'ml',waterGoal(),'var(--water)']];
   h+=`<section class="daily-overview" aria-label="Günlük özet">
     <div class="overview-head"><div><span class="overview-kicker">GÜNLÜK TAKİP</span><h2>Günün özeti</h2></div><span class="overview-date">${esc(dlabel(d))}</span></div>
     <div class="overview-grid">
-      ${overviewMetrics.map(([label,value,unit,goal,color])=>`<div class="overview-metric" style="--metric-color:${color}">
+      ${overviewMetrics.map(([label,value,unit,goal,color],index)=>`<div class="overview-metric" style="--metric-color:${color}">
         <span class="overview-label"><i aria-hidden="true"></i>${label}</span>
         <strong>${r0(value).toLocaleString('tr-TR')} <small>${unit}</small></strong>
         <small>${goal?'Hedef '+r0(goal).toLocaleString('tr-TR')+' '+unit:'Hedef belirlenmedi'}</small>
-        <div class="overview-track" aria-hidden="true"><i style="--progress:${goal?Math.min(1,Math.max(0,value/goal)):0}"></i></div>
+        ${index===0&&burn?`<small>Net ${r0(net).toLocaleString('tr-TR')} kcal</small>`:''}
+        <div class="overview-track" aria-hidden="true"><i style="--progress:${goal?Math.min(1,Math.max(0,(index===0?compared:value)/goal)):0}"></i></div>
       </div>`).join('')}
       <div class="overview-metric overview-training">
         <span class="overview-label"><i aria-hidden="true"></i>Antrenman</span>
@@ -2002,13 +2069,13 @@ function viewToday(){
       </div>
       <div class="bar"><i style="width:${Math.max(0,Math.min(100,compared/g.kcal*100))}%;background:${over?'var(--bad)':'var(--kcal)'}"></i></div>
       <div class="row between small mut" style="margin-top:8px"><span>Yenen <b class="num" style="color:var(--ink)">${r0(t.kcal)}</b></span>${burn?`<span>Yakılan <b class="num" style="color:var(--ink)">−${r0(burn)}</b></span><span>Net <b class="num" style="color:var(--ink)">${r0(net)}</b></span>`:''}<span>Hedef <b class="num" style="color:var(--ink)">${g.kcal}</b></span></div>
-      ${burn&&!separate?'<p class="small mut">Mevcut hedef hareket payını içeriyor.</p>':''}
       <div style="margin-top:12px">${deficit!==null?`<span class="chip">${deficit>=0?'Kalori açığı':'Kalori fazlası'}: <b class="num">${Math.abs(r0(deficit))}</b> kcal <span class="mut">(harcama ~${r0(expenditure)})</span></span>`:''}${(()=>{const lbl=burn?`Yakılan ${r0(burn)} kcal · ${bd.src==='manual'?'elle':'Apple Sağlık'}${bd.steps?' · '+Number(bd.steps).toLocaleString('tr-TR')+' adım':''}`:'';
         // Sağlık bağlıyken bugün elle giriş yok (yalnızca Sağlık'tan çek); geçmiş günlerde kısayol kaçırdıysa elle girilebilir
         if(HS.enabled&&d===TODAY)return burn?`<span class="chip">🔥 ${lbl}</span>`:'';
         if(HS.enabled)return `<button class="chip" data-a="burnedit" aria-expanded="${!!V.burnEdit}">🔥 ${lbl||'Geçmiş gün için yakılan kalori ekle'}</button>`;
         return `<button class="chip" data-a="burnedit" aria-expanded="${!!V.burnEdit}">🔥 ${lbl||'Yakılan kalori ekle'}</button>`})()}${HS.enabled&&d===TODAY?`<button class="chip" data-a="pullhealth">🔄 Sağlık'tan çek</button>`:''}${!HS.enabled&&d===TODAY?`<button class="chip" data-a="tab" data-t="settings" data-st="health">🍎 Sağlık'a bağla</button>`:''}</div>
       ${V.burnEdit&&(!HS.enabled||d!==TODAY)?`<form data-f="burn" class="row" style="gap:8px;margin-top:10px" autocomplete="off"><input name="kcal" inputmode="numeric" placeholder="Yakılan kcal (aktif enerji)" aria-label="Yakılan kalori" value="${burn?r0(burn):''}"><button class="btn sm">Kaydet</button>${HB[d]?`<button type="button" class="btn alt sm" data-a="burndel">Sil</button>`:''}</form>`:''}
+      ${d===TODAY&&(healthPull||healthMessage)?`<p class="small mut" role="status">${esc(healthPull?'Sağlık’tan aktif enerji bekleniyor…':healthMessage)}</p>`:''}
     </div>
     <div class="card grid3">
       ${[['Protein',t.protein,g.protein,'var(--pro)'],['Karb.',t.carbs,g.carbs,'var(--carb)'],['Yağ',t.fat,g.fat,'var(--fat)']].map(([n,v,tg,c])=>`<div class="macro"><div class="mut small">${n}</div><div class="v num">${r0(num(v))}<span class="mut small"> /${tg}g</span></div>${bar(num(tg)>0?num(v)/num(tg)*100:0,c)}</div>`).join('')}
@@ -2053,7 +2120,7 @@ function viewToday(){
       ${i.photo?`<div class="small mut">📸 Fotoğraftan tahmin${i.range?`: ${r0(i.range[0])}–${r0(i.range[1])} g aralığında`:''}. Tartıyla ya da ölçüyle doğrulayıp miktarı düzeltirsen değerler güncellenir.</div>`:''}
       <div class="row" style="align-items:flex-end;margin-top:6px"><div style="width:96px"><label for="pg${ix}">Miktar (${['USDA','CoFID'].includes(i.basis)?'g':'g/ml'})</label><input id="pg${ix}" data-i="pg" data-ix="${ix}" inputmode="decimal" value="${esc(i.gramsInput??i.g)}" aria-invalid="${!!i.invalidGrams}"></div><div class="grow num" id="pvs-${ix}">${pvLine(i)}</div></div>
       <div style="margin-top:6px">${confChip(i.conf,i.basis)}<button class="chip" data-a="plib" data-ix="${ix}" ${i.saved?'disabled':''}>${i.saved?'⭐ kaydedildi':'⭐ Ürünlerime kaydet'}</button></div>
-      ${reason?`<div class="small mut">${esc(reason)}</div>`:''}
+      <div id="pvr-${ix}" class="small mut">${foodPreviewReason(i)}</div>
       ${i.ref?(i.useRef?`<div class="small" style="margin-top:6px">📚 <b>${esc(i.ref.source)}</b>: ${esc(i.ref.name)}${i.missing?` <span class="mut">· kaynağın vermediği besinler toplama katılmaz</span>`:''}</div>`
         :`<div class="small" style="margin-top:6px">📚 Aday: ${esc(i.ref.source)} · ${esc(i.ref.name)}. Ürün ve hazırlama şekli aynıysa seç. <button class="chip" data-a="palt" data-ix="${ix}">Referans değerini kullan</button></div>`):''}
       ${i.note&&i.note!==reason?`<div class="small mut">${esc(i.note)}</div>`:''}${i.flags.map(f=>`<div class="flag">⚠ ${esc(f)}</div>`).join('')}</div>`;
@@ -2115,6 +2182,7 @@ function updPv(ix){
   const it=V.preview&&V.preview[ix];if(!it)return;
   const a=document.getElementById('pvs-'+ix);if(a)a.innerHTML=pvLine(it);
   const b=document.getElementById('pvt');if(b)b.innerHTML=pvTotal(V.preview);
+  const reason=document.getElementById('pvr-'+ix);if(reason)reason.innerHTML=foodPreviewReason(it);
 }
 
 /* ---------- Sohbet ---------- */
@@ -2536,7 +2604,7 @@ function weeklyReviewData(){
   const days=rangeData(15).slice(0,14),old=days.slice(0,7),recent=days.slice(7),weights=a=>a.map(x=>num(getDayRO(x.d).weight)).filter(x=>x>=20&&x<=400);
   const pw=weights(old),cw=weights(recent),p=S.profile,age=num(p.age),height=num(p.height),logged=a=>a.filter(x=>x.logged),avg=(a,k)=>a.length?a.reduce((s,x)=>s+x[k],0)/a.length:null;
   if(age<18||!height||cw.length<3)return {incomplete:true};
-  const burnBase=usesSeparateActivity(S.goals,S.prefs.burnBase===true);
+  const burnBase=usesSeparateActivity(S.goals);
   const weight=cw.reduce((s,x)=>s+x,0)/cw.length,bmr=estimatedBmr(p,weight,height,age).bmr,tdee=bmr*(burnBase?BASE_ACT:num(p.act));
   const o=logged(old),n=logged(recent),review=ATH.weeklyCalorieReview({currentWeights:cw,previousWeights:pw,currentFoodDays:n.length,previousFoodDays:o.length,target:p.tw,currentKcal:S.goals.kcal,tdee,bmr,goal:p.goal});
   if(!review)return {incomplete:true};
@@ -2565,11 +2633,10 @@ function viewStats(){
   let h=`<div class="seg" style="margin-bottom:12px">${[7,14,30].map(k=>`<button data-a="range" data-n="${k}" class="${V.range===k?'on':''}">${k} gün</button>`).join('')}</div>`;
   const wsum=weeklySummary(V.range);h+=wsum+readinessChart(V.range);
   h+=`<h2${wsum?'':' style="margin-top:0"'}>Beslenme</h2>`;
-  const separate=usesSeparateActivity(g,S.prefs.burnBase===true);
-  const balance=x=>calorieBalance(x.kcal,x.burn,g,separate);
+  const balance=x=>calorieBalance(x.kcal,x.burn,g);
   const defSum=lg.reduce((a,x)=>a+(balance(x).deficit??0),0);
-  const nb=lg.filter(x=>x.burn>0),anyBurn=separate&&rd.some(x=>x.burn>0);
-  h+=`<div class="grid2"><div class="card"><div class="mut small">Ort. kalori</div><div class="num" style="font-size:30px;font-weight:700">${n?r0(avg('kcal')):'–'}</div><div class="mut small">${n} gün kayıtlı${nb.length?` · ort. yakılan ${r0(nb.reduce((a,x)=>a+x.burn,0)/nb.length)}`:''}</div></div>
+  const nb=lg.filter(x=>x.burn>0),anyBurn=rd.some(x=>x.burn>0);
+  h+=`<div class="grid2"><div class="card"><div class="mut small">Ort. yenen kalori</div><div class="num" style="font-size:30px;font-weight:700">${n?r0(avg('kcal')):'–'}</div><div class="mut small">${n} gün kayıtlı${nb.length?` · ort. yakılan ${r0(nb.reduce((a,x)=>a+x.burn,0)/nb.length)}`:''}</div></div>
   <div class="card"><div class="mut small">Ort. protein</div><div class="num" style="font-size:30px;font-weight:700">${n?r0(avg('protein')):'–'}<span class="mut small"> g</span></div><div class="mut small">${num(S.profile.weight)&&n?f1(avg('protein')/num(S.profile.weight))+' g/kg · ':''}hedef ${g.protein||'–'}</div></div></div>`;
   if(g.kcal&&n){
     const okK=lg.filter(x=>Math.abs(balance(x).left)/g.kcal<=.1).length,okP=lg.filter(x=>x.protein>=g.protein*.9).length,under=lg.filter(x=>balance(x).left>=0).length;
@@ -2597,8 +2664,8 @@ function viewStats(){
     const tk=Object.values(ms).reduce((a,b)=>a+b.k,0)||1;
     h+=`<div class="card"><h3>Öğün dağılımı</h3>${mt.map(k=>`<div style="margin-top:8px"><div class="row between small"><span>${k}</span><span class="num">${r0(ms[k].k/n)} kcal · ${r0(ms[k].p/n)} g protein <span class="mut">(%${r0(ms[k].k/tk*100)})</span></span></div>${bar(ms[k].k/tk*100,'var(--kcal)')}</div>`).join('')}</div>`;
     const wk=Array.from({length:7},()=>({k:0,c:0}));
-    rangeData(Math.max(V.range,28)).forEach(x=>{if(x.logged){const i=(parseD(x.d).getDay()+6)%7;wk[i].k+=x.kcal;wk[i].c++}});
-    h+=`<div class="card"><h3>Haftanın günlerine göre kalori</h3><div class="mut small">Son ${Math.max(V.range,28)} gün ortalaması</div>${barChart(wk.map(x=>x.c?r0(x.k/x.c):0),WD,g.kcal,'var(--kcal)')}</div>`;
+    rangeData(Math.max(V.range,28)).forEach(x=>{if(x.logged){const i=(parseD(x.d).getDay()+6)%7;wk[i].k+=balance(x).net;wk[i].c++}});
+    h+=`<div class="card"><h3>Haftanın günlerine göre net kalori</h3><div class="mut small">Son ${Math.max(V.range,28)} gün ortalaması</div>${barChart(wk.map(x=>x.c?Math.max(0,r0(x.k/x.c)):0),WD,g.kcal,'var(--kcal)')}</div>`;
   }
   const wg=waterGoal(),wdays=rd.filter(x=>x.water>0),okW=rd.filter(x=>x.water>=wg*.9).length;
   h+=`<h2>Su</h2><div class="card"><div class="grid2"><div><div class="mut small">Ortalama</div><div class="num" style="font-size:30px;font-weight:700">${wdays.length?(wdays.reduce((a,x)=>a+x.water,0)/wdays.length/1000).toFixed(2).replace('.',','):'–'}<span class="mut small"> L</span></div></div><div><div class="mut small">Hedefe ulaşılan gün</div><div class="num" style="font-size:30px;font-weight:700">${okW}<span class="mut small"> / ${V.range}</span></div></div></div>
@@ -2752,31 +2819,19 @@ function setData(){
   h+=`<p class="note">Referans besin verileri: USDA FoodData Central (kamu malı) ve Open Food Facts (ODbL lisanslı topluluk verisi).</p>`;
   return h;
 }
-function kcalFor(act){
-  const p=S.profile,w=curWeight(),h=num(p.height),a=num(p.age);
-  if(!w||!h||!a)return null;
-  const bmr=estimatedBmr(p,w,h,a).bmr,tdee=bmr*act;
-  if(window.ATH)return ATH.calorieAdjust({weight:w,target:p.tw,targetDate:p.td,today:TODAY,tdee,bmr,goal:p.goal}).kcal;
-  return r0(Math.max(tdee+(p.goal==='cut'?-Math.min(500,tdee*.2):p.goal==='bulk'?300:0),bmr));
-}
 function setHealth(){
   const url=location.origin+'/api/health-sync',key=V.syncKey,kk=key||'ANAHTARIN';
-  const cur=kcalFor(num(S.profile.act)),base=kcalFor(BASE_ACT);
   let h=`${msgBox()}<div class="card"><h3>Apple Sağlık (iPhone)</h3>
-    <p class="small mut" style="margin:4px 0 8px">iPhone'daki Sağlık uygulamasında kayıtlı <b>aktif enerji</b> (yürüyüş, kardiyo, antrenman) Bugün ekranındaki <b>🔄 Sağlık'tan çek</b> düğmesine basınca gelir ve o günün kalorisinden düşülür: 2800 kcal yedin, 300 kcal yaktıysan net 2500 kcal sayılır. Aynı düğme <b>uykunu</b> da getirir (süre, yattığın–uyandığın saat, derin/çekirdek/REM): Bugün ekranında Su kartının üstünde görünür. Safari/ana ekran uygulaması Sağlık verisini doğrudan okuyamadığı için düğme, iPhone'a kurduğun bir kısayolu çalıştırır; kısayol veriyi okuyup buraya gönderir. Kısayolu bir kez kurman gerekir.</p>
+    <p class="small mut" style="margin:4px 0 8px"><b>Sağlık’tan çek</b> iPhone’da kurduğun kısayolu çalıştırır ve aktif enerjiyi alır. Alınan aktif enerji o günün kalan kalorisine otomatik eklenir. Masaüstünde düğme sunucudaki son kaydı yeniler. Kısayolda uyku ayarı varsa uyku verisi de gelir.</p>
     ${HS.enabled?'':`<div class="small" style="margin-bottom:10px;padding:10px 12px;border-radius:12px;background:var(--card2,rgba(127,127,127,.12))"><b>Nereden başlayacağım?</b><br>1) Aşağıdaki <b>Anahtar üret</b> düğmesine bas.<br>2) Çıkan anahtarı kopyala, aşağıdaki <b>Kısayol kurulumu</b> adımlarını iPhone'da uygula.<br>3) Bugün ekranında <b>🔄 Sağlık'tan çek</b> düğmesi belirir.${isIOS()?'':'<br><span class="mut">Not: Kısayol iPhone\'da kurulur; bu sayfayı iPhone\'da da açabilirsin.</span>'}</div>`}
     <div class="small" style="margin-bottom:10px">Durum: ${HS.enabled?`<b style="color:var(--fat)">● Bağlı</b> · son kalori eşitlemesi ${HS.last?fmtTs(HS.last):'henüz yok'}`:'<b>○ Kurulmadı</b>'}
       ${HS.enabled?`<br>Uyku: ${SLM.last?`son eşitleme ${fmtTs(SLM.last)}${SLM.info?` · ${SLM.info.segments} parça okundu, ${SLM.info.nights} gece bulundu${SLM.info.skipped?`, <b style="color:var(--bad)">${SLM.info.skipped} satır atlandı</b>`:''}`:''}`:'henüz gelmedi (aşağıdaki Uyku kurulumunu yap)'}${SLM.info&&SLM.info.unknown&&SLM.info.unknown.length?`<br><span style="color:var(--bad)">Tanınmayan evre adı: ${SLM.info.unknown.map(esc).join(', ')}</span>`:''}`:''}</div>
-    <div class="btnrow"><button class="btn sm" data-a="synckey">${HS.enabled?'Yeni anahtar üret':'Anahtar üret'}</button>${HS.enabled?'<button class="btn alt sm" data-a="pullhealth">🔄 Şimdi Sağlık\'tan çek</button>':''}${HS.enabled?'<button class="btn alt sm" data-a="syncoff">Bağlantıyı kapat</button>':''}</div></div>`;
+    <div class="btnrow"><button class="btn sm" data-a="synckey">${HS.enabled?'Yeni anahtar üret':'Anahtar üret'}</button>${HS.enabled?'<button class="btn alt sm" data-a="pullhealth">🔄 Şimdi Sağlık\'tan çek</button>':''}${HS.enabled?'<button class="btn alt sm" data-a="syncoff">Bağlantıyı kapat</button>':''}</div>
+    ${healthPull||healthMessage?`<p class="small mut" role="status">${esc(healthPull?'Sağlık’tan aktif enerji bekleniyor…':healthMessage)}</p>`:''}</div>`;
   if(key)h+=`<div class="card" style="border-color:var(--pro)"><h3>Kişisel anahtarın</h3><div class="code num" id="rc" style="word-break:break-all">${esc(key)}</div>
     <p class="small mut">Bir daha gösterilmeyecek; şimdi kısayola yapıştır. Kaybedersen yenisini üret (eskisi iptal olur). Bu anahtarı kimseyle paylaşma.</p>
     <div class="btnrow"><button class="btn alt sm" data-a="copycode">Kopyala</button><button class="btn sm" data-a="synckeyok">Tamam</button></div></div>`;
-  h+=`<div class="card"><h3>Hedefim ve yakılan kalori</h3>
-    ${toggleRow('burnbase','Hedefi hareketsiz bazdan hesapla','Yakılan kalori ayrıca eklendiği için günlük aktiviteyi hedefe bir kez daha katmamak için önerilir.',!!S.prefs.burnBase)}
-    <p class="small mut" style="margin:10px 0 0">${cur===null?'Önce Profil sekmesine yaş, boy ve kilonu gir.':S.prefs.burnBase
-      ?`Hareketsiz bazla hedef ≈ <b class="num">${base}</b> kcal (şu an ${S.goals.kcal||cur}). Profil sekmesinde <b>Hedeflerimi hesapla</b>ya basınca uygulanır; elle değiştirdiğin hedefin ezilir. Yakılan kalori günlük bu hedefe eklenir.`
-      :`Profildeki aktivite düzeyi (×${S.profile.act}) hareket payını içerir. Bu modda yakılan kalori ayrıca gösterilir. Hareketsiz bazla yaklaşık hedef <b class="num">${base}</b> kcal.`}</p></div>
-  <div class="card"><h3>Kısayol kurulumu (bir kez, 5 dk)</h3>
+  h+=`<div class="card"><h3>Kısayol kurulumu (bir kez, 5 dk)</h3>
     <ol class="small" style="margin:8px 0 0;padding-left:20px;line-height:1.7">
       <li>iPhone'da <b>Kısayollar</b> → <b>Kısayollarım</b> → <b>+</b> ile yeni kısayol oluştur ve adını tam olarak <span class="num">${esc(SC_NAME)}</span> yap.</li>
       <li>Eylem ekle: <b>Sağlık Örneklerini Bul</b> (Find Health Samples). Filtre: Tür = <i>Aktif Enerji</i>, Başlangıç Tarihi = <i>bugün</i>.</li>
@@ -2786,7 +2841,7 @@ function setHealth(){
       <li>Uykuyu da istiyorsan aşağıdaki <b>Uyku kurulumu</b> kartındaki adımları, bu <b>URL İçeriklerini Al</b> eyleminden ÖNCE ekle (gövdeye üçüncü alan <span class="num">sleep</span> gelir).</li>
       <li>Kısayolu kaydet. İlk çalıştırmada iPhone Sağlık verisine ve internete erişim izni isteyecek; izin ver.</li>
       <li>Artık Bugün ekranındaki <b>🔄 Sağlık'tan çek</b> düğmesine basman yeter. Kısayollar uygulaması kısa süre açılır, veriyi gönderir; uygulamaya dönünce yakılan kalori güncellenmiş olur.</li></ol>
-    <p class="small mut" style="margin:10px 0 0"><b>Not:</b> Düğme yalnızca iPhone/iPad'de çalışır. Safari'de açtıysan iş bitince kendiliğinden geri döner; ana ekrana eklenmiş uygulamada Kısayollar'dan elle geri dönmen gerekebilir. Kısayolu istersen her gece otomatik de çalıştırabilirsin (Kısayollar → Otomasyon → Günün Saati), ama iPhone kilitliyken Sağlık verisi okunamaz; o durumda sunucu gelen 0'ı yok sayar. Apple Sağlık bağlıyken yakılan kalori elle girilemez, yalnızca Sağlık'tan gelir. Elle girmek istersen yukarıdan <b>Bağlantıyı kapat</b>'a bas (kayıtların silinmez).</p></div>`;
+    <p class="small mut" style="margin:10px 0 0">Safari, kısayol tamamlandığında uygulamaya dönmeyi dener. Ana ekrana eklenmiş uygulamaya Kısayollar’dan elle dönebilirsin. Kilitli telefondan 0 kcal gelirse kayıtlı değer korunur. Bugünün aktif enerjisini elle girmek için <b>Bağlantıyı kapat</b> düğmesini kullanabilirsin.</p></div>`;
   h+=`<div class="card"><h3>😴 Uyku kurulumu (aynı kısayola ek, 5 dk)</h3>
     <p class="small mut" style="margin:4px 0 8px">Yeni kısayol gerekmez: kalori için kurduğun <span class="num">${esc(SC_NAME)}</span> kısayoluna şu eylemleri ekle. Hepsi <b>URL İçeriklerini Al</b>'dan önce olmalı.</p>
     <ol class="small" style="margin:8px 0 0;padding-left:20px;line-height:1.7">
@@ -2862,10 +2917,10 @@ const fmtTs=ts=>{if(!ts)return '—';const d=new Date(ts);return d.toLocaleDateS
 const fmtBytes=n=>n>=1048576?(n/1048576).toFixed(1).replace('.',',')+' MB':n>=1024?r0(n/1024)+' KB':n+' B';
 let AV=null;   // yönetici panelinde görüntülenen kullanıcının verisi (salt okunur kopya)
 function parseDocs(docs){
-  const o={profile:{},goals:{},prefs:{burnBase:false},supps:[],months:{},health:{days:{},last:null}};
+  const o={profile:{},goals:{},supps:[],months:{},health:{days:{},last:null}};
   (docs||[]).forEach(d=>{
     const data=d.data||{};
-    if(d.id==='core'){o.profile=data.profile||{};o.goals=data.goals||{};o.prefs=data.prefs||o.prefs;o.supps=data.supps||[]}
+    if(d.id==='core'){o.profile=data.profile||{};o.goals=data.goals||{};o.supps=data.supps||[]}
     else if(d.id==='health'){o.health={days:data.days||{},last:data.last||null}}
     else if(d.id.startsWith('m-')){
       const key=d.id.slice(2).split('.')[0],m=o.months[key]||(o.months[key]={days:{}});
@@ -2895,7 +2950,7 @@ function admDayView(){
   const d=V.adm.date,{t,day,burn,net}=avTotals(d),g=AV.goals||{},p=AV.profile||{},meals=day.meals||[];
   const ww=avWater(d),wgoal=g.water||(num(p.weight)?r0(num(p.weight)*35/50)*50:0);
   const bd=((AV.health&&AV.health.days)||{})[d]||{};
-  const {left,compared}=calorieBalance(t.kcal,burn,g,usesSeparateActivity(g,AV.prefs?.burnBase===true)),over=left<0;
+  const {left,compared}=calorieBalance(t.kcal,burn,g),over=left<0;
   let h=`<div class="top"><button class="ghost" data-a="admday" data-n="-1" aria-label="Önceki gün">‹</button>
     <div class="d dp"><div>${dlabel(d)} <span class="mut" style="font-weight:400">▾</span></div><div class="mut small" style="font-weight:400">${dfull(d)}</div><input type="date" data-i="admdate" max="${TODAY}" value="${d}" aria-label="Tarih seç"></div>
     <button class="ghost" data-a="admday" data-n="1" aria-label="Sonraki gün" ${d>=TODAY?'disabled style="opacity:.3"':''}>›</button></div>`;
@@ -3182,50 +3237,85 @@ const A={
   async analyze(){
     const imgs=V.fimgs.map(x=>x.blob);
     const labelImgs=V.fimgs.filter(x=>x.kind!=='meal'),mealImgs=V.fimgs.filter(x=>x.kind==='meal');
-    const dr=window.DRK?DRK.extract(V.food.trim(),S.lib.map(x=>x.name)):{items:[],rest:V.food.trim()};
-    let txt=dr.rest;
-    if((!txt&&!imgs.length&&!dr.items.length)||V.busy)return;
-    const resolved=dr.items.map(toPreviewFood),notes=[];
+    let txt=V.food.trim();
+    if((!txt&&!imgs.length)||V.busy)return;
+    const asBarcode=/^(?:barkod\s*:?\s*)?(\d{8}|\d{12,14})$/iu.exec(txt);
+    if(asBarcode&&!imgs.length){
+      V.err='';
+      V.bc.code=asBarcode[1];
+      await A.bcsearch();
+      if(V.bc.err){V.err=V.bc.err;render()}
+      return;
+    }
+    const resolved=[],notes=[],failedReferences=new Set();
     let pending=[], typedReferences=[];
     V.busy=true;V.err='';V.busyMsg='Hesaplanıyor…';render();
     try{
       if(txt&&!labelImgs.length){
-        const local=await api('/offline-estimate',{method:'POST',body:{text:txt,strict:true}});
+        const local=await lookupMealText(txt,true);
         if(local.issues?.length){
           resolved.push(...local.items.map(toPreviewFood));
           txt=local.remaining.map(item=>item.text).join(', ');
           throw {message:local.issues.join(' ')};
         }
         pending=local.remaining;
+        if(pending.length){
+          try{
+            const {results}=await api('/lookup',{method:'POST',body:{direct:true,items:pending.map(({name},ix)=>({ix,name}))}});
+            for(const {ix,why} of results)if(why==='unavailable'&&pending[ix])failedReferences.add(pending[ix]);
+            const references=new Map(results.filter(({ref})=>ref?.accepted&&ref.profile).map(({ix,ref})=>[ix,ref]));
+            pending=pending.filter((input,ix)=>{
+              const ref=references.get(ix);
+              if(!ref)return true;
+              const g=input.g||(!input.hasQuantity?quantity(ref.servingG)||100:null);
+              const portionNote=input.g?'':g?`Miktar yazılmadığı için ${f1(g)} g/ml başlangıç porsiyonu kullanıldı.`
+                :'Bu ölçünün gramajı kaynakta bulunamadı. Yediğin miktarı gir.';
+              const note=[ref.note,portionNote].filter(Boolean).join(' ');
+              local.items.push({name:input.name,g,inputGrams:input.g,profile:ref.profile,useRef:true,
+                qty:input.hasQuantity&&!input.g?input.text:'',conf:input.g&&ref.profile.source==='USDA'?'yüksek':'orta',note});
+              return false;
+            });
+          }catch(e){
+            if(e?.code==='unauthorized')throw e;
+            for(const item of pending)failedReferences.add(item);
+          }
+        }
         const completeText=local.items.length&&!pending.length&&local.items.every(item=>item.inputGrams&&item.profile);
         if(!mealImgs.length||local.components||completeText){
-          if(local.components&&mealImgs.length&&pending.length)throw {message:'Yumurta bileşenlerini ayrı hesaplamak için bu girdide kalan besinlerin miktarını da yaz.'};
           if(mealImgs.length)imgs.length=0;
           resolved.push(...local.items.map(toPreviewFood));
-          let labelDraft;
           pending=pending.filter(item=>{
             const saved=savedFoodPreview(item);
             if(saved){resolved.push(saved);return false}
-            if(item.needsLabel){notes.push(`${item.name}${item.g?` (${f1(item.g)} g)`:''} için marka veya etiket gerekli.`);labelDraft||=item;return false}
             return true;
           });
           txt=pending.map(item=>item.text).join(', ');
-          if(!txt&&!resolved.length&&labelDraft){V.err=notes.join(' ');V.manualFood=labelDraft}
         }else typedReferences=local.items.filter(item=>item.inputGrams&&item.profile);
       }
       if(txt||imgs.length){
-        const opts={modelTier:mealImgs.length?'complex':'default'};
+        const withMealPhoto=!!(imgs.length&&mealImgs.length);
+        const opts={modelTier:withMealPhoto?'complex':'default'};
         if(imgs.length)opts.images=imgs;
-        const r=await askJson(foodPrompt(txt,labelImgs.length,mealImgs.length),opts);
+        const knownNames=typedReferences.map(item=>item.name);
+        const r=await askJson(foodPrompt(txt,labelImgs.length,withMealPhoto?mealImgs.length:0,knownNames),opts);
         let items=(r.items||[]).filter(i=>i&&i.name);
-        if(!items.length)throw {message:'Yiyecek bulamadım, biraz daha açık yazar mısın?'};
-
+        if(!items.length)throw {code:'empty_completion',message:'Besin için bir tahmin oluşturulamadı.'};
+        const inputFor=item=>{
+          const same=pending.filter(input=>foodNameKey(input.name)===foodNameKey(item.name));
+          return same.length===1?same[0]:!withMealPhoto&&pending.length===1&&items.length===1?pending[0]:null;
+        };
         if(!labelImgs.length){
+          const queries=items.flatMap((item,ix)=>item.useRef?[]:[{
+            ix,name:item.name,search:item.search||null,brand:item.brand||null,inputName:inputFor(item)?.name,inferred:true,
+          }]);
           try{
-            const result=await api('/lookup',{method:'POST',body:{items:items.map((item,ix)=>({
-              ix,name:item.name,search:item.search||null,brand:item.brand||null,inferred:true,
-            }))}});
-            items=items.map((item,ix)=>withRef(item,result.results.find(x=>x.ix===ix)));
+            if(queries.length){
+              const result=await api('/lookup',{method:'POST',body:{items:queries}});
+              items=items.map((item,ix)=>{
+                const match=result.results.find(x=>x.ix===ix);
+                return withRef({...item,referenceUnavailable:match?.why==='unavailable'},match);
+              });
+            }
           }catch(e){
             if(e?.code==='unauthorized')throw e;
             notes.push('Referans tablosuna ulaşılamadı. Kalan değerler tahmini.');
@@ -3248,7 +3338,7 @@ const A={
               const {name,qty,g,gLow,gHigh,conf,basis,note,per100}=items[ix];
               return {name,qty,g,gLow,gHigh,conf,basis,note,per100};
             });
-            const audit=await askJson(auditPrompt(txt,sub,mealImgs.length),mealImgs.length?{modelTier:'complex',images:mealImgs.map(x=>x.blob)}:{modelTier:'default'});
+            const audit=await askJson(auditPrompt(txt,sub,withMealPhoto?mealImgs.length:0),withMealPhoto?{modelTier:'complex',images:mealImgs.map(x=>x.blob)}:{modelTier:'default'});
             const reviewed=(audit.items||[]).filter(i=>i&&i.name);
             if(reviewed.length===sub.length){
               need.forEach((ix,k)=>{items[ix]={...items[ix],...reviewed[k]}});
@@ -3257,21 +3347,23 @@ const A={
           }catch(e){notes.push('Denetim tamamlanamadı. İlk tahmin gösteriliyor.')}
         }
         resolved.push(...items.map(item=>{
-          const recorded=pending.find(input=>foodNameKey(input.name)===foodNameKey(item.name))||(pending.length===1&&items.length===1?pending[0]:null);
+          const recorded=inputFor(item);
           if(recorded?.g&&!item.inputGrams)item={...item,g:recorded.g};
-          if(item.useRef)return toPreviewFood(mealImgs.length&&!item.inputGrams&&!recorded?.g?{...item,basis:'fotoğraf'}:item);
+          if(item.useRef)return toPreviewFood(withMealPhoto&&!item.inputGrams&&!recorded?.g?{...item,basis:'fotoğraf'}:item);
           const label=labelImgs.length&&item.basis==='etiket';
-          const photo=!label&&(mealImgs.length||item.basis==='fotoğraf');
+          const photo=!label&&(withMealPhoto||item.basis==='fotoğraf');
           const per100=nutrientValues(item.per100);
           const readable=label&&quantity(item.g)&&plausibleProfile(per100)&&!energyCheck(per100)?.flagged;
           return toPreviewFood({
             ...item,basis:label?'etiket okuma':photo?'fotoğraf':'tahmin',
+            referenceUnavailable:item.referenceUnavailable||failedReferences.has(recorded),
             conf:readable&&item.conf!=='düşük'?'orta':'düşük',
           });
         }));
       }
     }catch(e){
       const message=foodErr(e);
+      if(!imgs.length&&pending.length===1&&AI_ERR_CODES.includes(e?.code))V.manualFood=pending[0];
       if(resolved.length)notes.push((txt?`Hesaplanamayan kalemler: ${txt}. `:'')+message);
       else V.err=message;
     }
@@ -3286,13 +3378,15 @@ const A={
     if(V.bc.open)setTimeout(()=>{const el=document.getElementById('bccard');
       if(el)el.scrollIntoView({block:'nearest',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'})},50)},
   async bcsearch(){
-    const code=String(V.bc.code||'').replace(/\D/g,'');
-    if(code.length<8||code.length>14){V.bc.err='Barkod 8-14 haneli bir sayı olmalı.';render();return}
+    const raw=String(V.bc.code||'').replace(/\D/g,'');
+    if(raw.length<8||raw.length>14){V.bc.err='Barkod 8-14 haneli bir sayı olmalı.';render();return}
+    const code=window.BCU?BCU.accept(raw):raw;
+    if(!code){V.bc.err='Barkodun kontrol hanesi geçersiz. Numarayı kontrol et.';render();return}
     V.bc.busy=true;V.bc.err='';render();
     try{
       const r=await api('/barcode/'+code);
       V.preview=[barcodeItem(r.product)];V.pnotes=[];V.bc.open=false;V.bc.code='';
-    }catch(e){V.bc.err=errMsg(e)}
+    }catch(e){V.bc.err=e?.code==='not_found'?'Barkod Open Food Facts’te bulunamadı. Ürün adını ve miktarını yaz veya etiket fotoğrafı ekle.':errMsg(e)}
     V.bc.busy=false;render();
     // önizleme kartı ekranın altında kalabiliyor (telefon): bulunan ürünü görünür alana getir
     if(V.preview&&V.preview.length&&!V.bc.err)setTimeout(()=>{const pv=document.querySelector('.pv');if(pv)pv.scrollIntoView({block:'center'})},60);
@@ -3526,10 +3620,11 @@ const A={
   },
   /* ürün arama */
   fsopen(){V.fs.open=!V.fs.open;V.fs.err='';render();if(V.fs.open)setTimeout(()=>{const f=document.getElementById('fsq');if(f)f.focus();fsRun()},50)},
+  fsremote(){return fsRun(true)},
   fspick(ds){
     const r=V.fs.res&&V.fs.res[+ds.ix];if(!r)return;
-    const menu=r.src==='menu',item=toPreviewFood({name:menu?r.restaurant+' · '+r.name:(r.brand?r.brand+' ':'')+r.name,qty:r.servingG?`1 porsiyon (${r0(r.servingG)} g)`:'100 g',g:r.servingG||100,
-      basis:menu?'restoran menüsü':'Open Food Facts',per100:r.per100,profile:r.profile,note:menu?'Restoranın yayımladığı porsiyon değeri; farklı porsiyon yediysen miktarı düzelt.':r.src==='off'?'Open Food Facts topluluk verisi; paketteki etikete göre kontrol et.':''});
+    const item=toPreviewFood({name:(r.brand?r.brand+' ':'')+r.name,qty:r.servingG?`1 porsiyon (${r0(r.servingG)} g)`:'100 g',g:r.servingG||100,
+      conf:'orta',profile:r.profile,note:r.src==='off'?'Open Food Facts topluluk verisi. Değerleri paketteki etiketle karşılaştır.':'İlk porsiyon 100 g olarak gösteriliyor. Yediğin miktarı gir.'});
     V.preview=[...(V.preview||[]),item];V.pnotes=V.pnotes||[];render();
     setTimeout(()=>{const l=document.querySelectorAll('.pv'),pv=l[l.length-1];if(pv)pv.scrollIntoView({block:'center'})},60);
   },
@@ -3724,19 +3819,29 @@ Object.assign(A,{
   async retryboot(){await boot()},
   pullhealth(){
     if(!HS.enabled){toast('Önce Ayarlar → Sağlık bölümünden bağlantıyı kur.',true);return}
-    if(!isIOS()){toast('Bu düğme iPhone\'da çalışır: Kısayollar uygulaması gerekir.',true);return}
-    pullAt=Date.now();
-    let u='shortcuts://run-shortcut?name='+encodeURIComponent(SC_NAME);
-    // Tarayıcıdan açıldıysa iş bitince geri dön; ana ekrandaki uygulamada https adresi Safari'yi açacağı için eklenmez
-    if(!(window.matchMedia&&matchMedia('(display-mode: standalone)').matches)&&!navigator.standalone){const back=encodeURIComponent(location.origin+'/');u+='&x-success='+back+'&x-cancel='+back+'&x-error='+back}
-    location.href=u;
+    if(!isIOS())return burnRefresh().then(ok=>{
+      healthMessage=ok?(burnOf(TODAY)?`Bugün için kayıtlı aktif enerji ${r0(burnOf(TODAY))} kcal.`:'Bugün için aktif enerji kaydı yok.'):
+        'Sağlık kayıtları sunucudan okunamadı.';
+      render();
+    });
+    if(healthPull)return burnRefresh();
+    healthMessage='';
+    setHealthPull({started:Date.now(),last:HS.last,receipt:HS.receipt?.at});
+    render();
+    healthRetry=setTimeout(burnRefresh,2000);
+    const name=encodeURIComponent(SC_NAME);
+    if(matchMedia('(display-mode: standalone)').matches||navigator.standalone){
+      location.href='shortcuts://run-shortcut?name='+name;
+      return;
+    }
+    const back=kind=>encodeURIComponent(location.origin+'/?health-return='+kind);
+    location.href=`shortcuts://x-callback-url/run-shortcut?name=${name}&x-success=${back('success')}&x-cancel=${back('cancel')}&x-error=${back('error')}`;
   },
   burnedit(){V.burnEdit=!V.burnEdit;render()},
   async burndel(){
     try{const r=await api('/burn',{method:'POST',body:{date:V.date,kcal:null}});HB=r.days||{};V.burnEdit=false}catch(e){toast(errMsg(e))}
     render();
   },
-  burnbase(){S.prefs.burnBase=!S.prefs.burnBase;persist('core');render()},
   async synckey(){
     if(HS.enabled&&!confirm('Yeni anahtar üretilince eski anahtar çalışmaz; kısayolundaki anahtarı güncellemen gerekir. Devam edilsin mi?'))return;
     try{const r=await api('/sync-key',{method:'POST',body:{}});V.syncKey=r.key;HS.enabled=true;V.smsg=null}catch(e){V.smsg={ok:false,t:errMsg(e)}}
@@ -3886,7 +3991,8 @@ document.addEventListener('input',e=>{
   else if(k==='pg'&&t instanceof HTMLInputElement){
     const it=V.preview?.[+ds.ix],g=quantity(t.value);if(!it)return;
     it.gramsInput=t.value;it.invalidGrams=!g;t.setAttribute('aria-invalid',String(!g));
-    if(g){it.g=g;it.n=portionNutrition(it.per100,g);updPv(+ds.ix)}
+    if(g){it.g=g;it.n=portionNutrition(it.per100,g)}
+    updPv(+ds.ix);
   }
   else if(k==='prof'){S.profile[ds.k]=t.value;persist('core')}
   else if(k==='meas'){const d=getDay(V.date),v=num(t.value);d.meas=d.meas||{};if(t.value.trim()&&v>0&&v<=(ds.k==='yag'?70:300))d.meas[ds.k]=v;else if(!t.value.trim())delete d.meas[ds.k];else return;if(!Object.keys(d.meas).length)delete d.meas;save(V.date)}

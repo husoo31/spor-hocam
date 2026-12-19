@@ -145,8 +145,9 @@ test('HTTP: hesap yalıtımı, besin kaydı, yedekli geçiş, arşiv ve haftalı
     }finally{old.close()}
     let state=await req('GET','/diet');
     const date=state.today, inputs={...adult,date:dayAfter(date,120)};
-    const {items}=await req('GET','/foods/search?q=basmati');
-    const profile=items.find(item=>item.profile?.id==='usda:173904:sr2018')?.profile || items[0].profile;
+    const {items}=await req('GET','/foods/search?q='+encodeURIComponent('çiğ pirinç'));
+    const {profile}=items[0];
+    assert.equal(profile.source,'USDA');
     const prePlanDate=dayAfter(date,-1);
     const beforePlan=await req('POST','/diet/food',{date:prePlanDate,action:'add',foodId:profile.id,grams:100});
     assert.equal(beforePlan.plan,null);

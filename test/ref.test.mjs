@@ -99,15 +99,27 @@ const mock = http.createServer((req, res) => {
     if (code === '0036000291452') { res.writeHead(200); return res.end(JSON.stringify({ status: 1, product: { code, product_name: 'Test UPC', nutriments: { 'energy-kcal_100g': 100, proteins_100g: 1, carbohydrates_100g: 20, fat_100g: 2 } } })); }
     res.writeHead(404); return res.end(JSON.stringify({ status: 0 }));
   }
-  if (u.pathname === '/cgi/search.pl') {
+  if (u.pathname === '/search') {
     hits.offSearch++;
-    res.writeHead(200); return res.end(JSON.stringify({ products: [{ code: '1', product_name: 'Çikolatalı Gofret', brands: 'Ülker', nutriments: { 'energy-kcal_100g': 515, proteins_100g: 6, carbohydrates_100g: 59, fat_100g: 28 } }] }));
+    const query=u.searchParams.get('q')||'';
+    if(query.includes('kesinti')) { res.writeHead(503); return res.end('{}'); }
+    const cheese=[
+      {code:'8690347030154',product_name_tr:'Olgunlaştırılmış Tam Yağlı Kaşar Peyniri',brands:['xx:kaanlar'],
+        nutriments:{'energy-kcal_100g':351,proteins_100g:23.5,carbohydrates_100g:0,fat_100g:28.5}},
+      {code:'8682214707146',product_name_tr:'Tam Yağlı Taze Kaşar Peyniri',product_name:'Kaşar peyniri',brands:['xx:Mis'],
+        nutriments:{'energy-kcal_100g':352,proteins_100g:24.5,carbohydrates_100g:2.2,fat_100g:26}},
+    ];
+    if(query.includes('taze yarım yağlı'))cheese.push({code:'8690347030239',product_name_tr:'Yarım Yağlı Taze Kaşar Peyniri',
+      brands:['xx:Test'],nutriments:{'energy-kcal_100g':260,proteins_100g:26,carbohydrates_100g:2,fat_100g:17}});
+    const wafer={code:'8690000000017',product_name:'Çikolatalı Gofret',brands:['xx:Ülker'],serving_quantity:36,
+      nutriments:{'energy-kcal_100g':520,proteins_100g:6,carbohydrates_100g:60,fat_100g:28,'saturated-fat_100g':10,sugars_100g:40,sodium_100g:0.1,calcium_100g:0.12,'vitamin-d_100g':0.000005}};
+    res.writeHead(200); return res.end(JSON.stringify({hits:query.includes('kaşar')?cheese:[wafer]}));
   }
   res.writeHead(404); res.end('{}');
 });
 await new Promise(r => mock.listen(18071, r));
 const srv = spawn('node', ['--disable-warning=ExperimentalWarning', 'server.js'], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'],
-  env: { ...process.env, PORT: '18070', DATA_DIR: dir, INVITE_CODE: 'k', USDA_API_KEY: 'usda-key', USDA_BASE: 'http://127.0.0.1:18071', OFF_BASE: 'http://127.0.0.1:18071',
+  env: { ...process.env, PORT: '18070', DATA_DIR: dir, INVITE_CODE: 'k', USDA_API_KEY: 'usda-key', USDA_BASE: 'http://127.0.0.1:18071', OFF_BASE: 'http://127.0.0.1:18071', OFF_SEARCH_BASE:'http://127.0.0.1:18071',
     OFF_SEARCH_GAP_MS: '50', OFF_PRODUCT_GAP_MS: '10', OFF_CONTACT: 'OFF_UA test' } });
 let log = ''; srv.stdout.on('data', d => log += d); srv.stderr.on('data', d => log += d);
 await waitReady(18070);
@@ -148,14 +160,46 @@ try {
     {ix:3,name:'Baklava',search:'cake white prepared',inferred:true},
     {ix:4,name:'Basmati pirinci (çiğ)',search:'rice white basmati raw',inferred:true},
     {ix:5,name:'Basmati pirinci (çiğ)',search:'rice basmati cooked',inferred:true},
+    {ix:6,name:'Çiğ pirinç',inputName:'Çiğ basmati pirinç',search:'rice white raw',inferred:true},
   ]});
   const automatic=r.j.results.map(item=>item.ref);
   ok(automatic[0].id==='usda:170886:sr2018-v2' && automatic[0].accepted && /yağ oranı/i.test(automatic[0].note), 'kaymaksız yoğurdun yerel referansı otomatik kullanılır ve varsayım açıklanır');
   ok(!automatic[1].accepted, 'pişmiş ve çiğ arasındaki çelişkide referans aday kalır');
   ok(automatic[2].profile.id==='usda:100:fdc-v2' && automatic[2].accepted, 'USDA aramasında benzersiz tam ad eşleşmesi otomatik kullanılır');
   ok(!automatic[3].accepted, 'modelin arama terimi tek başına ürünün kimliğini doğrulamaz');
-  ok(automatic[4].accepted && automatic[4].profile.id==='cofid:11-857:2021' && automatic[4].per100.kcal===351, 'çiğ basmatide CoFID kaynak adı aramayla eşleşir');
-  ok(!automatic[5].accepted, 'pişmiş arama terimi çiğ basmatiyle çelişirse aday kalır');
+  ok(!automatic[4]?.accepted && !automatic[5]?.accepted, 'CoFID basmati verisi yeni hesaplamada bir USDA kaydı olarak kullanılmaz');
+  ok(!automatic[6]?.accepted, 'model basmati çeşidini atladığında genel pirinç kaydı otomatik kullanılmaz');
+
+  r = await call('POST', '/api/lookup', {direct:true,items:[
+    {ix:0,name:'Chicken, broilers or fryers, breast, meat only, raw'},
+    {ix:1,name:'Ülker Çikolatalı Gofret'},
+    {ix:2,name:'Ülker Fındıklı Gofret'},
+  ]});
+  const direct = r.j.results.map(item => item.ref);
+  ok(direct[0]?.accepted && direct[0].profile.id==='usda:100:fdc-v2', 'yapay zekâ öncesinde tam USDA kimliği otomatik kullanılır');
+  ok(direct[1]?.accepted && direct[1].profile.id==='off:08690000000017', 'tam marka ve ürün adı Open Food Facts profilini otomatik seçer');
+  ok(direct[2]===null, 'benzer marka farklı ürün çeşidiyle eşleştirilmez');
+  r = await call('POST', '/api/lookup', {direct:true,items:[
+    {ix:0,name:'Kaşar peyniri'},
+    {ix:1,name:'Kasar peynirini'},
+    {ix:2,name:'Mis Kaşar Peyniri'},
+    {ix:3,name:'Yarım yağlı kaşar'},
+    {ix:4,name:'Eski kaşar'},
+    {ix:5,name:'Kesinti örneği'},
+    {ix:6,name:'Taze yarım yağlı kaşar'},
+  ]});
+  const [plain,ascii,branded,half,aged,unavailable,halfMatch] = r.j.results;
+  ok(plain.ref?.accepted && plain.ref.profile.id==='off:08682214707146' && /Mis.*yağ oranı/.test(plain.ref.note)
+    && plain.ref.per100.kcal===352, 'markasız kaşar için taze/tam yağlı kaynak örneği açıklanır');
+  ok(ascii.ref?.profile.id===plain.ref.profile.id, 'Türkçe karakter ve çekim farkı aynı kaşar kaydını seçer');
+  ok(branded.ref?.profile.id===plain.ref.profile.id && branded.ref.accepted && !branded.ref.note, 'markalı kaşarda Open Food Facts ürün adının iki biçimi tanınır');
+  ok(!half.ref && aged.ref?.accepted && aged.ref.profile.id==='off:08690347030154', 'yağ oranı değiştirilmez ve eski kaşar ayrı eşleşir');
+  ok(halfMatch.ref?.accepted && halfMatch.ref.per100.fat===17, 'yarım yağlı kaşar kendine ait bir kaynak bulununca doğrudan kullanılır');
+  ok(!unavailable.ref && unavailable.why==='unavailable', 'ürün araması kesintisi boş sonuç gibi saklanmaz');
+  r = await call('GET', '/api/foods/search?q='+encodeURIComponent('kaşar peyniri')+'&online=1');
+  ok(r.s===200 && r.j.items.length===2 && r.j.items.every(item=>item.profile.source==='Open Food Facts'), 'ürün araması yerel katalog olmadan iki kaşar çeşidini listeler');
+  r = await call('GET', '/api/foods/profile?id=cofid:11-857:2021');
+  ok(r.s === 200 && r.j.profile.source === 'CoFID' && r.j.nutrition.kcal === 351, 'geçmiş CoFID profili kendi kimliğiyle korunur');
 
   r = await call('GET', '/api/barcode/8690000000017');
   ok(r.s === 200 && r.j.product.name === 'Çikolatalı Gofret' && r.j.product.brand === 'Ülker' && r.j.product.servingG === 36 && r.j.product.per100.kcal === 520, 'barkod: ürün adı, marka, porsiyon (36 g) ve değerler');

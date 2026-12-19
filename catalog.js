@@ -145,14 +145,15 @@ const toItem = r => {
   return { id: r.id, code: r.code, name: r.name, brand: r.brand, src: r.src, restaurant: r.restaurant, per100, servingG: r.serving_g, servingTxt: r.serving_txt, nutri: r.nutri };
 };
 const hasTr = new WeakMap();
-export function searchCatalog(db, query, limit = 20) {
+export function searchCatalog(db, query, limit = 20, source = null) {
   const toks = norm(query).split(' ').filter(Boolean).slice(0, 6);
   if (!toks.length) return [];
   const match = toks.map(t => '"' + t.replace(/"/g, '') + '"*').join(' ');
   // sıralama: restoran menüsü, sonra Türkiye'de satılanlar, sonra metin uyumu (bm25). Eski kataloglarda tr sütunu yoktur.
   if (!hasTr.has(db)) hasTr.set(db, db.prepare('PRAGMA table_info(foods)').all().some(c => c.name === 'tr'));
   const lim = Math.max(1, Math.min(50, limit)), trOrder = hasTr.get(db) ? 'f.tr DESC, ' : '';
-  const rows = db.prepare(`SELECT f.* FROM (SELECT rowid, bm25(foods_fts, 8, 3, 4) AS r FROM foods_fts WHERE foods_fts MATCH ? ORDER BY r LIMIT ?) m
-    JOIN foods f ON f.id = m.rowid ORDER BY (f.src = 'menu') DESC, ${trOrder}m.r LIMIT ?`).all(match, trOrder ? 300 : lim, lim); // Türk ürünleri bm25 ilk 300'e girsin diye iç sorgu geniş
+  const rows = db.prepare(`SELECT f.* FROM (SELECT foods_fts.rowid, bm25(foods_fts, 8, 3, 4) AS r FROM foods_fts
+    JOIN foods item ON item.id = foods_fts.rowid WHERE foods_fts MATCH ? AND (? IS NULL OR item.src = ?) ORDER BY r LIMIT ?) m
+    JOIN foods f ON f.id = m.rowid ORDER BY (f.src = 'menu') DESC, ${trOrder}m.r LIMIT ?`).all(match, source, source, trOrder ? 300 : lim, lim);
   return rows.map(toItem);
 }

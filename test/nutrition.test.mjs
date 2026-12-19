@@ -19,13 +19,16 @@ const macros = values => MACROS.map(k => values[k]);
 
 test('aktivite payı kalan kaloriye ve harcamaya bir kez katılır',()=>{
   const goals={kcal:2300,tdee:2750,bmr:1774};
-  assert.equal(usesSeparateActivity(goals,true),false);
-  assert.deepEqual(calorieBalance(1900,400,goals,false),{compared:1900,net:1500,left:400,expenditure:2750,deficit:850});
+  assert.equal(usesSeparateActivity(goals),false);
+  assert.deepEqual(calorieBalance(1900,400,goals),{compared:1500,net:1500,left:800,expenditure:2750,deficit:850});
   const sedentary={...goals,tdee:2129};
-  assert.equal(usesSeparateActivity(sedentary,false),true);
-  assert.deepEqual(calorieBalance(1900,400,sedentary,true),{compared:1500,net:1500,left:800,expenditure:2529,deficit:629});
-  assert.equal(usesSeparateActivity({...sedentary,burnBase:false},true),false);
+  assert.equal(usesSeparateActivity(sedentary),true);
+  assert.deepEqual(calorieBalance(1900,400,sedentary),{compared:1500,net:1500,left:800,expenditure:2529,deficit:629});
+  assert.equal(usesSeparateActivity({...sedentary,burnBase:false}),false);
   assert.equal(usesSeparateActivity({...goals,burnBase:true}),true);
+  assert.equal(calorieBalance(1900,0,goals).left,400);
+  assert.equal(calorieBalance(1900,400,{kcal:2300}).left,800);
+  assert.equal(goals.kcal,2300);
   const carbs=carbsForEnergy(2029,146,56);
   assert.equal(4*146+9*56+4*carbs,2029);
 });
@@ -388,8 +391,7 @@ test('API, yedekli şema yükseltmesi, eski öğünler ve yeniden giriş', async
       await call('GET','/api/foods/profile?id='+encodeURIComponent(profile.id)+'&g=-100',undefined,400);
     }
     const products=(await call('GET','/api/foods/search?q=basmati')).items;
-    assert.equal(products.length,5);
-    assert.ok(products.some(x=>x.profile.id===lunch.items[0].profile.id));
+    assert.deepEqual(products,[]);
 
     const eggs=await call('POST','/api/offline-estimate',{text:'2 haşlanmış yumurta ve 1 yumurta akı',strict:true});
     assert.deepEqual(eggs.unmatched,[]);
@@ -397,6 +399,10 @@ test('API, yedekli şema yükseltmesi, eski öğünler ve yeniden giriş', async
     const cooked=await call('POST','/api/offline-estimate',{text:'Haşlanmış yumurta (3 sarı + 2 beyaz)',strict:true});
     assert.deepEqual(cooked.issues,[]);
     assert.deepEqual(cooked.items.map(x=>[x.g,x.nutrition.chol]),[[51,599.25],[66,0]]);
+    const current=await call('POST','/api/offline-estimate',{text:'200 g çiğ basmati pirinç, Haşlanmış yumurta (3 sarı + 2 beyaz), 90 g çiğ yumurta beyazı',strict:true,usdaOnly:true});
+    assert.deepEqual(current.issues,[]);
+    assert.deepEqual(current.items.map(x=>x.profile.source),['USDA']);
+    assert.deepEqual(current.remaining.map(x=>x.text.replace(/\s+/g,' ')),['200 g çiğ basmati pirinç','3 haşlanmış yumurta sarısı','2 haşlanmış yumurta akı']);
     const previous=await call('GET','/api/foods/profile?id=usda:173424:sr2018&g=100');
     assert.equal(previous.nutrition.omega3,undefined);
     assert.equal(eggs.items[0].nutrition.omega3,.043);

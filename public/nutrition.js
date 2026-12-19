@@ -64,19 +64,19 @@ export function supplementNutrition(supplements) {
 
 export const carbsForEnergy = (kcal, protein, fat) => (kcal - protein * 4 - fat * 9) / 4;
 
-export function usesSeparateActivity(goals, preference = false) {
+export function usesSeparateActivity(goals) {
   if (typeof goals.burnBase === 'boolean') return goals.burnBase;
   const bmr = nutrientAmount(goals.bmr), tdee = nutrientAmount(goals.tdee);
-  return bmr && tdee ? Math.abs(tdee - bmr * 1.2) <= 2 : preference;
+  return Boolean(bmr && tdee && Math.abs(tdee - bmr * 1.2) <= 2);
 }
 
-export function calorieBalance(intake, burn, goals, separate) {
-  const activity = separate ? burn : 0;
-  const compared = intake - activity;
+export function calorieBalance(intake, burn, goals) {
+  const net = intake - burn;
   const tdee = nutrientAmount(goals.tdee);
+  const expenditure = tdee ? tdee + (usesSeparateActivity(goals) ? burn : 0) : null;
   return {
-    compared, net:intake - burn, left:(nutrientAmount(goals.kcal) ?? 0) - compared,
-    expenditure:tdee ? tdee + activity : null, deficit:tdee ? tdee - compared : null,
+    compared:net, net, left:(nutrientAmount(goals.kcal) ?? 0) - net,
+    expenditure, deficit:expenditure === null ? null : expenditure - intake,
   };
 }
 

@@ -113,7 +113,7 @@ try {
   let r = await call('GET', '/api/foods/search?q=' + encodeURIComponent('ülker çikolatalı'));
   ok(r.s === 200 && r.j.items[0]?.name === 'Çikolatalı Gofret' && r.j.catalog.total === 3008 && r.j.catalog.off === 3006, 'sunucu: arama + katalog bilgisi (3006 ürün + 2 menü)');
   r = await call('GET', '/api/foods/search?q=a'); ok(r.s === 200 && r.j.items.length === 0, '1 harflik arama boş döner');
-  r = await call('GET', '/api/foods/search?q=' + encodeURIComponent('burger') + '&limit=1'); ok(r.j.items.length === 1 && r.j.items[0].src === 'menu', 'limit parametresi');
+  r = await call('GET', '/api/foods/search?q=' + encodeURIComponent('burger') + '&limit=1'); ok(r.j.items.every(item => item.src !== 'menu') && r.j.items.length <= 1, 'ürün aramasında restoran verisi dışarıda ve limit korunuyor');
   // sıcak yenileme: katalogu --all ile yeniden kur, sunucuyu yeniden başlatmadan Nutella görünür
   ok((await call('GET', '/api/foods/search?q=nutella')).j.items.length === 0, 'varsayılan kapsamda Nutella (Fransa) yok');
   await sleep(1100); build('--src', csvPath, '--menus', path.join(tmp, 'menus'), '--all');

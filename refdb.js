@@ -146,6 +146,7 @@ export function pickBest(candidates, terms = []) {
 export function createRefDb({ env, cache }) {
   const USDA_BASE = (env.USDA_BASE || 'https://api.nal.usda.gov/fdc/v1').replace(/\/$/, '');
   const OFF_BASE = (env.OFF_BASE || 'https://world.openfoodfacts.org').replace(/\/$/, '');
+  const OFF_SEARCH_BASE = (env.OFF_SEARCH_BASE || 'https://search.openfoodfacts.org').replace(/\/$/, '');
   const UA = `SporHocam/1.0 (${env.OFF_CONTACT || 'kisisel-kullanim'})`;
   const usdaKey = () => env.USDA_API_KEY || '';
 
@@ -192,9 +193,12 @@ export function createRefDb({ env, cache }) {
     const per100 = mapOffNutriments(p.nutriments || {});
     let servingG = Number(p.serving_quantity);
     if (!(servingG > 0)) { const m = String(p.serving_size || '').match(/([\d.,]+)\s*(g|ml)\b/i); servingG = m ? parseFloat(m[1].replace(',', '.')) : 0; }
+    const names = [...new Set([p.product_name_tr, p.product_name, p.product_name_en, p.generic_name]
+      .flatMap(name => typeof name === 'string' && name.trim() ? [name.trim()] : []))];
+    const brand = (Array.isArray(p.brands) ? p.brands[0]?.replace(/^[a-z]{2}:/i, '') : String(p.brands || '').split(',')[0]) || '';
     return {
-      source: 'off', id: String(p.code || ''), name: String(p.product_name_tr || p.product_name || p.generic_name || '').trim(),
-      brand: String(p.brands || '').split(',')[0].trim(), quantity: String(p.quantity || ''), servingG: servingG > 0 ? servingG : null, per100,
+      source: 'off', id: String(p.code || ''), name: names[0] || '', names,
+      brand: brand.trim(), quantity: String(p.quantity || ''), servingG: servingG > 0 ? servingG : null, per100,
     };
   }
   const OFF_FIELDLIST = 'code,product_name,product_name_tr,generic_name,brands,quantity,serving_size,serving_quantity,nutriments';
@@ -223,19 +227,15 @@ export function createRefDb({ env, cache }) {
     return prod;
   }
   async function offCandidates(query) {
-    const q = String(query).trim().toLowerCase().slice(0, 100);
+    const q = String(query).trim().toLocaleLowerCase('tr').slice(0, 100);
     if (!q) return [];
-    return cached('off:v2:q:' + q, MONTH, async () => {
-      const mk = tr => `${OFF_BASE}/cgi/search.pl?search_terms=${encodeURIComponent(q)}&search_simple=1&action=process&json=1&page_size=10&fields=${OFF_FIELDLIST}` +
-        (tr ? '&tagtype_0=countries&tag_contains_0=contains&tag_0=turkey' : '');
-      const run = async tr => {
-        await gate('search');
-        const j = await getJson(mk(tr), { 'User-Agent': UA, Accept: 'application/json' }, 12000);
-        return (j.products || []).map(offProduct).filter(c => c.name && hasCore(c.per100) >= 3 && plausibleMacros(c.per100));
-      };
-      let out = await run(true);
-      if (!out.length) out = await run(false);
-      return out;
+    return cached('off:search:v1:' + q, MONTH, async () => {
+      await gate('search');
+      const params = new URLSearchParams({q, page_size:'12'});
+      const result = await getJson(`${OFF_SEARCH_BASE}/search?${params}`, { 'User-Agent': UA, Accept: 'application/json' }, 12000);
+      if (!Array.isArray(result.hits) || result.timed_out) throw new Error('Open Food Facts ürün araması tamamlanamadı.');
+      return result.hits.filter(p => !p.obsolete).map(offProduct)
+        .filter(c => c.name && hasCore(c.per100) >= 3 && plausibleMacros(c.per100));
     });
   }
   return { usdaCandidates, offBarcode, offCandidates, usdaEnabled: () => !!usdaKey() };

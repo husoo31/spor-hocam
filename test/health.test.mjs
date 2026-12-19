@@ -60,6 +60,7 @@ try {
   ok(r.s === 200 && r.j.result === 'saved' && r.j.date === TODAY && r.j.kcal === 300, 'Kısayol: kcal gönderildi, bugüne yazıldı (eskiden elle girilmiş 500\'ün üstüne)');
   r = await call('GET', '/api/burn', undefined, A);
   ok(r.j.days[TODAY].kcal === 300 && r.j.days[TODAY].src === 'sync' && r.j.sync.last > 0, 'yakılan kalori okunuyor, kaynak sync, son eşitleme kayıtlı');
+  ok(r.j.sync.receipt?.result==='saved' && r.j.sync.receipt.date===TODAY && r.j.sync.receipt.at===r.j.sync.last, 'başarılı aktarımın sonucu ve tarihi izlenir');
 
   // aynı gün tekrar: son değer geçerli; adım; metin biçimleri
   r = await sync(key, { kcal: '1.234,5 kcal', steps: '8.250', date: TODAY });
@@ -69,7 +70,14 @@ try {
 
   // kilitli telefon: 0 gelirse dolu değer ezilmez
   r = await sync(key, { kcal: 0 });
-  ok(r.j.result === 'skipped_zero' && (await call('GET', '/api/burn', undefined, A)).j.days[TODAY].kcal === 312, 'kcal=0 yok sayıldı, dolu değer korundu');
+  const zero = (await call('GET', '/api/burn', undefined, A)).j;
+  ok(r.j.result === 'skipped_zero' && zero.days[TODAY].kcal === 312 && zero.sync.receipt?.result==='skipped_zero' &&
+    zero.sync.last===zero.days[TODAY].ts, 'sıfır gelen eşitleme bildirildi ve dolu değer korundu');
+  r = await sync(key, { kcal: 0.25 });
+  ok(r.j.result==='skipped_zero' && r.j.kcal===312,'sıfıra yuvarlanan değer dolu kaydın üzerine yazılmaz');
+  r = await sync(key, { sleep:'Core|2026-12-01T22:00:00+03:00|2026-12-01T23:00:00+03:00' });
+  const sleepOnly = (await call('GET', '/api/burn', undefined, A)).j;
+  ok(r.j.result==='no_kcal' && sleepOnly.sync.receipt?.result==='no_kcal' && sleepOnly.days[TODAY].kcal===312, 'yalnızca uyku geldiğinde aktif enerji kaydı korunur ve sonuç ayrıdır');
 
   // doğrulama
   ok((await sync(key, { kcal: -5 })).s === 400, 'negatif kcal reddedildi');
