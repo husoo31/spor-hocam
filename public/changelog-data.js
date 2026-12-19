@@ -239,4 +239,38 @@ window.CHANGELOG = [
     commits: [
       ['ccc5985', '2026-12-13 20:04', 'Kalori hedeflerini, aktiviteyi ve besin toplamlarını düzelt'],
     ] },
+  { v: 'v0.38', d: '2026-12-13 20:57', title: 'Yumurta ve mikro besin hesabı', items: [
+      ['fix', 'Yumurta akı, sarısı ve tam yumurta ayrı hesaplanıyor. Kolesterol ve diğer besin değerleri porsiyon gramajına göre ölçekleniyor.'],
+      ['iyi', 'Kaynağın bildirmediği vitamin ve mineraller eksik veri olarak gösteriliyor. Günlük referans değerleri ve güvenli üst sınırlar ayrı değerlendiriliyor.'],
+      ['iyi', 'Geçmiş öğünlerde kaynağı kontrol edip düzeltme yapabilir ve önceki kaydı geri yükleyebilirsin.']],
+    commits: [
+      ['61f554f', '2026-12-13 20:57', 'Besin hesabını ve mikro besin referanslarını düzelt'],
+    ] },
+  { v: 'v0.39', d: '2026-12-14 20:49', title: 'Öğün ayrıştırma ve referans eşleşmesi', items: [
+      ['fix', 'Aynı satıra yazılan adetli ve gramajlı besinler ayrı kalemlere ayrılıyor. Yazdığın kesin gramaj fotoğraflı öğünlerde de kullanılıyor.'],
+      ['iyi', 'Tam eşleşen referanslar otomatik uygulanıyor. Sık yenen besin kısayollarında kaynak ve porsiyon eşleşmesi iyileştirildi.'],
+      ['fix', 'Basmati pirincin kısa yazımları çiğ ve pişmiş çeşitlere göre ayrılıyor.']],
+    commits: [
+      ['fff023f', '2026-12-14 20:49', 'Fotoğraflı öğünlerde doğrulanmış besin kaydını koru'],
+      ['5e98873', '2026-12-14 20:57', 'Aynı satırdaki adetli ve gramajlı besinleri ayır'],
+      ['850d722', '2026-12-14 21:07', 'Tam besin referanslarını otomatik uygula'],
+      ['48a9293', '2026-12-15 18:38', 'Öğün ayrıştırmasını ve kısayollardaki besin referanslarını düzelt'],
+      ['c198be1', '2026-12-15 19:39', 'Basmati kısa yazımlarını doğru besin profiline bağla'],
+    ] },
+  { v: 'v0.40', d: '2026-12-16 21:26', title: 'Besin güveni ve tavuk çeşitleri', items: [
+      ['iyi', 'Tavukta çiğ gramaj ve fırın, ızgara ya da kızartma gibi pişirme yöntemleri ayrı kayıtlardan hesaplanıyor.'],
+      ['iyi', 'Orta ve düşük güvenin gerekçesi hesaplama önizlemesinde gösteriliyor. Öğün kaydedildiğinde açıklama kapanıyor.']],
+    commits: [
+      ['7f1ca76', '2026-12-16 21:26', 'Besin güven düzeylerini gerekçeleriyle göster'],
+      ['d1b4d11', '2026-12-16 21:37', 'Besin güven açıklamasını önizlemeyle sınırla'],
+    ] },
+  { v: 'v0.41', d: '2026-12-19 18:30', title: 'Otomatik aktif kalori ve güncel besin kaynakları', items: [
+      ['iyi', 'Sağlık’tan gelen veya elle kaydedilen aktif enerji, o günün kalan kalorisine otomatik ekleniyor. Hesap kayıtlı kalori hedefini kullanıyor.'],
+      ['fix', 'Sağlık eşitlemesi geciken veriyi bekliyor. Aktarım sonucu gösteriliyor ve 0 kcal geldiğinde mevcut kayıt korunuyor.'],
+      ['iyi', 'Yeni besin hesaplamaları önce USDA ve Open Food Facts kayıtlarını kullanıyor. Eşleşme bulunamazsa yapay zekâ sonucu tahmin olarak gösteriliyor.'],
+      ['fix', 'Open Food Facts ürün araması güncellendi. Markasız kaşarda kullanılan örnek ürün gösteriliyor. Yarım yağlı ve eski kaşar ayrı eşleştiriliyor.'],
+      ['iyi', 'Önizlemede “Neden orta?” ve “Neden düşük?” başlıkları güven düzeyinin gerekçesini gösteriyor.']],
+    commits: [
+      ['068910a', '2026-12-19 18:30', 'Besin aramasını ve Sağlık kalori eşitlemesini düzelt'],
+    ] },
 ];
