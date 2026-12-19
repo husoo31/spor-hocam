@@ -7,7 +7,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { createRefDb, pickBest } from './refdb.js';
+import { createRefDb } from './refdb.js';
 import { createLocalFoods } from './localfoods.js';
 import { createFoodProfiles } from './foodprofiles.js';
 import { createDietStore } from './diet-store.js';
@@ -1029,8 +1029,9 @@ async function handleLookup(req, res, user) {
     const name = String(it.name || '').slice(0, 120);
     const brand = String(it.brand || '').slice(0, 60);
     const inputName = String(it.inputName || name).slice(0, 120);
+    const namedProduct = brand && !referenceWords(brand).every(word => referenceWords(name).includes(word)) ? `${brand} ${name}` : name;
     const local = !barcode && !brand && localFoods.resolveName(name);
-    let found = null, why = null, exact = false, suggestion = '';
+    let found = null, why = null, suggestion = '';
     if (barcode) {
       try { found = await ref.offBarcode(barcode); }
       catch (e) { why = 'unavailable'; console.error('[ref]', e.message); }
@@ -1042,9 +1043,10 @@ async function handleLookup(req, res, user) {
         const referenceTerms = new Set(referenceWords(local.referenceName));
         if (['boiled','roasted','fried','grilled','steamed','stewed','poached'].some(word=>referenceTerms.has(word))) referenceTerms.add('cooked');
         const matchesInput = referenceNameKey(inputName) === referenceNameKey(name) || localFoods.resolveName(inputName)?.id === profile.id;
-        const accepted = it.inferred !== true || (matchesInput && terms.every(word=>referenceTerms.has(word)));
-        out.push({ix:it.ix, ref:{...profile, profile, accepted, note:local.note}, why:null});
-        continue;
+        if (matchesInput && (it.inferred !== true || terms.every(word=>referenceTerms.has(word)))) {
+          out.push({ix:it.ix, ref:{...profile, profile, accepted:true, note:local.note}, why:null});
+          continue;
+        }
       }
       const terms = referenceWords(it.search).filter(word => !STOP.has(word));
       const original = inputName === name ? local : localFoods.resolveName(inputName);
@@ -1058,17 +1060,16 @@ async function handleLookup(req, res, user) {
             keys.add(referenceNameKey(translated));
           }
           const sameName = candidates.filter(candidate => keys.has(referenceNameKey(candidate.name)));
-          exact = sameName.length === 1;
-          found = exact ? sameName[0] : direct ? null : pickBest(candidates, terms);
+          if (sameName.length === 1) found = sameName[0];
         } catch (e) { why = 'unavailable'; console.error('[ref]', e.message); }
       }
-      if (!exact && name && (direct || brand)) {
+      if (!found && name && (direct || brand)) {
         try {
           const typed = referenceWords(inputName).join(' ');
           const genericKasar = direct && kasarStyle(typed);
-          const query = genericKasar && !genericKasar.fat && !genericKasar.aging ? 'kaşar peyniri' :
-            direct ? name : `${brand} ${name}`;
-          const key = offNameKey(direct ? inputName : it.inputName);
+          const lookupName = it.inputName ? inputName : namedProduct;
+          const query = genericKasar && !genericKasar.fat && !genericKasar.aging ? 'kaşar peyniri' : lookupName;
+          const key = offNameKey(lookupName);
           const catalog = catalogDb();
           const stored = catalog ? searchCatalog(catalog, query, 20, 'off').map(item => ({...item, source:'off', id:item.code})) : [];
           const matches = candidates => [...new Map(candidates.filter(item => offExactName(item, key))
@@ -1081,18 +1082,17 @@ async function handleLookup(req, res, user) {
             matched = matches(remote);
             if (genericKasar) example = offKasarExample(remote, genericKasar);
           }
-          if (matched.length === 1) { found = matched[0]; exact = true; }
+          if (matched.length === 1) found = matched[0];
           else if (example) {
             found = example;
             suggestion = `Tür için bir Open Food Facts örneği kullanıldı: ${example.brand} · ${example.name}. Ürün ve yağ oranı çeşitlere göre değişebilir.`;
           }
-          else if (!found && !direct) found = pickBest(remote, referenceWords(brand));
         } catch (e) { why = 'unavailable'; console.error('[ref]', e.message); }
       }
     }
     if (found) {
       const profile = foodProfiles.reference(found);
-      found = profile ? {...found, profile, per100:profile.per100, accepted:!!(barcode || exact || suggestion), note:suggestion} : null;
+      found = profile ? {...found, profile, per100:profile.per100, accepted:true, note:suggestion} : null;
     }
     out.push({ ix: it.ix, ref: found, why:found ? null : why || 'no_match' });
   }

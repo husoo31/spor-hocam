@@ -1066,7 +1066,6 @@ function foodConfidenceReason(food){
   if(food.basis==='etiket okuma')return food.energyMismatch
     ?'Etiketten okunan kalori ile makrolar arasında belirgin fark var. Etiketi kontrol et.'
     :'Etiketteki değerler güvenle okunamadı.';
-  if(food.ref&&!food.useRef)return 'Aday kaydın ürünle ve hazırlama şekliyle eşleşmesi doğrulanamadı.';
   if(food.photo||food.basis==='fotoğraf')return 'Besin veya miktar fotoğraftan tahmin edildi.';
   if(food.referenceUnavailable)return 'Bir besin kaynağına ulaşılamadı. Değerler yapay zekâ tahmini.';
   if(!food.foodId)return 'Uygun USDA veya Open Food Facts kaydı bulunamadı. Değerler yapay zekâ tahmini.';
@@ -1154,13 +1153,16 @@ function toPreviewFood(i){
     invalidGrams:!parsedGrams,gramsInput:parsedGrams?undefined:String(i.g??''),inferredReference:i.inferredReference,
     energyMismatch:energy?.flagged,referenceUnavailable:i.referenceUnavailable,
     n:portionNutrition(per100,g),saved:false,ref,useRef,foodId:useRef?ref.id:(i.foodId||null),nutritionTrace:trace,nutritionPartial:useRef?ref.partial:i.nutritionPartial,
-    missing:useRef?MICRO_KEYS.filter(k=>per100[k]===undefined).length:0,raw:i};
+    missing:useRef?MICRO_KEYS.filter(k=>per100[k]===undefined).length:0};
 }
 function withRef(item,result){
   const ref=result?.ref?.profile;
-  if(!ref)return item;
-  const useRef=!!result.ref.accepted;
-  return {...item,ref,useRef,...(useRef&&{inferredReference:true,note:result.ref.note||''})};
+  if(!ref||result.ref.accepted!==true)return item;
+  return {...item,ref,useRef:true,inferredReference:true,note:result.ref.note||''};
+}
+const FOOD_DRAFT_FIELDS=new Set(['name','qty','g','conf','basis','note','gLow','gHigh','search','brand','per100']);
+function foodDraft(item){
+  return Object.fromEntries(Object.entries(item).filter(([key])=>FOOD_DRAFT_FIELDS.has(key)));
 }
 function barcodeItem(p){
   const name=[p.brand,p.name].filter(Boolean).join(' ')||'Ürün '+p.id;
@@ -2121,8 +2123,7 @@ function viewToday(){
       <div class="row" style="align-items:flex-end;margin-top:6px"><div style="width:96px"><label for="pg${ix}">Miktar (${['USDA','CoFID'].includes(i.basis)?'g':'g/ml'})</label><input id="pg${ix}" data-i="pg" data-ix="${ix}" inputmode="decimal" value="${esc(i.gramsInput??i.g)}" aria-invalid="${!!i.invalidGrams}"></div><div class="grow num" id="pvs-${ix}">${pvLine(i)}</div></div>
       <div style="margin-top:6px">${confChip(i.conf,i.basis)}<button class="chip" data-a="plib" data-ix="${ix}" ${i.saved?'disabled':''}>${i.saved?'⭐ kaydedildi':'⭐ Ürünlerime kaydet'}</button></div>
       <div id="pvr-${ix}" class="small mut">${foodPreviewReason(i)}</div>
-      ${i.ref?(i.useRef?`<div class="small" style="margin-top:6px">📚 <b>${esc(i.ref.source)}</b>: ${esc(i.ref.name)}${i.missing?` <span class="mut">· kaynağın vermediği besinler toplama katılmaz</span>`:''}</div>`
-        :`<div class="small" style="margin-top:6px">📚 Aday: ${esc(i.ref.source)} · ${esc(i.ref.name)}. Ürün ve hazırlama şekli aynıysa seç. <button class="chip" data-a="palt" data-ix="${ix}">Referans değerini kullan</button></div>`):''}
+      ${i.useRef?`<div class="small" style="margin-top:6px">📚 <b>${esc(i.ref.source)}</b>: ${esc(i.ref.name)}${i.missing?` <span class="mut">· kaynağın vermediği besinler toplama katılmaz</span>`:''}</div>`:''}
       ${i.note&&i.note!==reason?`<div class="small mut">${esc(i.note)}</div>`:''}${i.flags.map(f=>`<div class="flag">⚠ ${esc(f)}</div>`).join('')}</div>`;
     }).join('')}
     <div class="mut small" style="margin-top:4px" id="pvt">${pvTotal(V.preview)}</div>
@@ -3298,7 +3299,7 @@ const A={
         if(imgs.length)opts.images=imgs;
         const knownNames=typedReferences.map(item=>item.name);
         const r=await askJson(foodPrompt(txt,labelImgs.length,withMealPhoto?mealImgs.length:0,knownNames),opts);
-        let items=(r.items||[]).filter(i=>i&&i.name);
+        let items=(r.items||[]).filter(i=>i&&i.name).map(foodDraft);
         if(!items.length)throw {code:'empty_completion',message:'Besin için bir tahmin oluşturulamadı.'};
         const inputFor=item=>{
           const same=pending.filter(input=>foodNameKey(input.name)===foodNameKey(item.name));
@@ -3339,7 +3340,7 @@ const A={
               return {name,qty,g,gLow,gHigh,conf,basis,note,per100};
             });
             const audit=await askJson(auditPrompt(txt,sub,withMealPhoto?mealImgs.length:0),withMealPhoto?{modelTier:'complex',images:mealImgs.map(x=>x.blob)}:{modelTier:'default'});
-            const reviewed=(audit.items||[]).filter(i=>i&&i.name);
+            const reviewed=(audit.items||[]).filter(i=>i&&i.name).map(foodDraft);
             if(reviewed.length===sub.length){
               need.forEach((ix,k)=>{items[ix]={...items[ix],...reviewed[k]}});
               if(Array.isArray(audit.changes))notes.push(...audit.changes.map(String));
@@ -3368,10 +3369,6 @@ const A={
       else V.err=message;
     }
     V.preview=resolved.length?resolved:null;V.pnotes=notes;V.busy=false;render();
-  },
-  palt(ds){
-    const it=V.preview?.[+ds.ix];if(!it?.ref||it.useRef)return;
-    V.preview[+ds.ix]=toPreviewFood({...it.raw,g:it.g,useRef:true});render();
   },
   bcopen(){V.bc.open=!V.bc.open;V.bc.err='';render();
     // kart "Ne yedin?" altına ekleniyor; telefonda ekranın altında kalabiliyor — görünür alana getir

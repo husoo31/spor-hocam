@@ -60,11 +60,21 @@ try {
     per100:{kcal:520,protein:6,carbs:60,fat:28}};
   const cheese={id:'off:08682214707146',source:'Open Food Facts',name:'Tam Yağlı Taze Kaşar Peyniri',
     per100:{kcal:352,protein:24.5,carbs:2.2,fat:26}};
+  const halfFatCheese={id:'off:08690347030239',source:'Open Food Facts',name:'Yarım Yağlı Taze Kaşar Peyniri',
+    per100:{kcal:260,protein:26,carbs:2,fat:17}};
+  const mozzarella={id:'usda:300:fdc-v2',source:'USDA',name:'Cheese, mozzarella, part skim milk',
+    per100:{kcal:252,protein:24,carbs:3,fat:16}};
   await page.route('**/api/lookup',route=>{
     const request=route.request().postDataJSON();
-    const name=request.direct&&request.items[0]?.name;
-    const ref=name===packaged.name?{accepted:true,profile:packaged,servingG:36}:
-      name==='Kaşar peyniri'?{accepted:true,profile:cheese,note:'Tür için bir Open Food Facts örneği kullanıldı: Mis.'}:null;
+    const name=request.items[0]?.name;
+    let ref=null;
+    if(request.direct){
+      if(name===packaged.name)ref={accepted:true,profile:packaged,servingG:36};
+      if(name==='Kaşar peyniri')ref={accepted:true,profile:cheese,note:'Tür için bir Open Food Facts örneği kullanıldı: Mis.'};
+      if(name==='Taze yarım yağlı kaşar peyniri')ref={accepted:true,profile:halfFatCheese};
+    }else if(name==='Yarım yağlı kaşar peyniri'){
+      ref={accepted:false,profile:mozzarella};
+    }
     return route.fulfill({json:{results:ref?[{ix:0,ref}]:[]}});
   });
   let aiCalls=0;
@@ -72,6 +82,10 @@ try {
   await page.route('**/api/ai',route=>{
     aiCalls++;
     const {images,prompt}=route.request().postDataJSON();
+    if(prompt.includes('60 g yarım yağlı kaşar peyniri')){
+      return route.fulfill({json:{json:{items:[{name:'Yarım yağlı kaşar peyniri',g:85,basis:'tahmin',
+        per100:{kcal:285,protein:28,carbs:2,fat:18},profile:mozzarella,useRef:true}]}}});
+    }
     if(prompt.includes('yarım yağlı kaşar'))return route.fulfill({status:503,json:{code:'ai_disabled',error:'Yapay zekâ kullanılamıyor.'}});
     const label=images?.length;
     return route.fulfill({json:{json:{items:[{
@@ -102,12 +116,26 @@ try {
     assert.equal(aiCalls,0);
     await page.locator('[data-a=pcancel]').click();
   }
+  await mealText.fill('60 g taze yarım yağlı kaşar peyniri');
+  await analyze.click();
+  await estimate.getByText('güven: orta · Open Food Facts',{exact:true}).waitFor();
+  assert.match(await estimate.locator('#pvs-0').innerText(),/^156 kcal/);
+  assert.equal(aiCalls,0);
+  assert.equal(await estimate.getByRole('button',{name:'Referans değerini kullan'}).count(),0);
+  await page.locator('[data-a=pcancel]').click();
+  await mealText.fill('60 g yarım yağlı kaşar peyniri');
+  await analyze.click();
+  await estimate.getByText('güven: düşük · tahmin',{exact:true}).waitFor();
+  assert.match(await estimate.locator('#pvs-0').innerText(),/^171 kcal/);
+  assert.doesNotMatch(await estimate.innerText(),/mozzarella|Referans değerini kullan/i);
+  assert.equal(aiCalls,1);
+  await page.locator('[data-a=pcancel]').click();
   await mealText.fill('menemen');
   await analyze.click();
   await estimate.getByText('güven: düşük · tahmin',{exact:true}).waitFor();
   await estimate.getByText('Neden düşük?',{exact:true}).waitFor();
   await estimate.getByText('Uygun USDA veya Open Food Facts kaydı bulunamadı. Değerler yapay zekâ tahmini.',{exact:true}).waitFor();
-  assert.equal(aiCalls,1);
+  assert.equal(aiCalls,2);
   await page.locator('[data-a=pcancel]').click();
   await mealText.fill('40 g yarım yağlı kaşar');
   await analyze.click();
@@ -115,7 +143,7 @@ try {
   await manual.waitFor();
   assert.equal(await manual.locator('[name=g]').inputValue(),'40');
   assert.match(await manual.locator('[name=name]').inputValue(),/yarım yağlı kaşar/i);
-  assert.equal(aiCalls,2);
+  assert.equal(aiCalls,3);
   await manual.getByRole('button',{name:'İptal'}).click();
   await mealText.fill('');
   await page.locator('[data-i=fimg][data-kind=label]').setInputFiles(new URL('../../public/icon-192.png',import.meta.url).pathname);

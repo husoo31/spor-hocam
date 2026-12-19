@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { mapUsdaNutrients, mapOffNutriments, pickBest } from '../refdb.js';
+import { mapUsdaNutrients, mapOffNutriments } from '../refdb.js';
 
 
 async function waitReady(port, ms = 10000) {
@@ -61,15 +61,6 @@ const comma = mapOffNutriments({'energy-kcal_100g':'86,5',proteins_100g:'5,75',c
 ok(comma.kcal===86.5 && comma.protein===5.75 && comma.fat===1.5 && comma.carbs===undefined, 'OFF: ondalık virgül korunur, bozuk sayı reddedilir');
 ok(mapOffNutriments({ 'vitamin-a_100g': 0.0008 }).vitA === undefined, 'OFF: A vitamini (birim belirsiz) bilerek alınmıyor');
 
-/* ---- eşleştirme ---- */
-const cooked = { source: 'usda', id: '1', name: 'Chicken, broilers or fryers, breast, meat only, cooked, roasted', per100: { kcal: 165, protein: 31, carbs: 0, fat: 3.6 } };
-const raw = { source: 'usda', id: '2', name: 'Chicken, broilers or fryers, breast, meat only, raw', per100: { kcal: 120, protein: 22.5, carbs: 0, fat: 2.6 } };
-const fried = { source: 'usda', id: '3', name: 'Chicken, breast, fried', per100: { kcal: 220, protein: 30, carbs: 2, fat: 10 } };
-ok(pickBest([raw, fried, cooked], ['chicken', 'breast', 'cooked']).id === '1', 'eşleştirme: pişmiş tavuk adıyla sıralanıyor');
-ok(pickBest([cooked, raw, fried], ['chicken', 'breast', 'raw']).id === '2', 'eşleştirme: çiğ tavuk ayrı kimlik');
-ok(pickBest([fried, raw, cooked], ['chicken', 'breast']).id === '1', 'eşleştirme: eşit skorda kaynak kimliği deterministik');
-ok(pickBest([], ['chicken']) === null, 'eşleştirme: aday yoksa null');
-
 /* ---- sunucu uçtan uca (sahte USDA + OFF) ---- */
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shr-'));
@@ -88,6 +79,8 @@ const mock = http.createServer((req, res) => {
       { fdcId: 101, description: 'Chicken, broilers or fryers, breast, meat only, cooked, roasted', dataType: 'SR Legacy', foodNutrients: chickenCooked },
     ];
     if (q.includes('cake')) foods = [{ fdcId: 200, description: 'Cake, white, prepared', dataType: 'SR Legacy', foodNutrients: [N(1003, 'Protein', 'G', 5), N(1004, 'Total lipid (fat)', 'G', 8), N(1005, 'Carbohydrate, by difference', 'G', 54), N(1008, 'Energy', 'KCAL', 307)] }];
+    if (q.includes('mozzarella')) foods = [{ fdcId: 300, description: 'Cheese, mozzarella, part skim milk', dataType:'SR Legacy',
+      foodNutrients:[N(1003,'Protein','G',24),N(1004,'Total lipid (fat)','G',16),N(1005,'Carbohydrate, by difference','G',3),N(1008,'Energy','KCAL',252)] }];
     res.writeHead(200); return res.end(JSON.stringify({ foods }));
   }
   if (/^\/api\/v2\/product\/(\d+)\.json$/.test(u.pathname)) {
@@ -138,16 +131,20 @@ try {
     { ix: 0, name: 'Fırın tavuk göğsü, derili', search: 'chicken breast cooked roasted', ai: { kcal: 160, protein: 30, carbs: 0, fat: 4 } },
     { ix: 1, name: 'Baklava', search: 'cake', ai: { kcal: 90, protein: 5, carbs: 15, fat: 1 } },
     { ix: 2, name: 'Menemen', search: null, ai: { kcal: 110, protein: 6, carbs: 5, fat: 8 } },
-    { ix: 3, name: 'Ülker Çikolatalı Gofret', brand: 'Ülker Çikolatalı Gofret', ai: { kcal: 500, protein: 6, carbs: 60, fat: 27 } },
+    { ix: 3, name: 'Çikolatalı Gofret', brand: 'Ülker', inferred: true, ai: { kcal: 500, protein: 6, carbs: 60, fat: 27 } },
     { ix: 4, name: 'X', barcode: '8690000000017' },
+    { ix: 5, name: 'Yarım yağlı kaşar peyniri', inputName: 'Yarım yağlı kaşar peyniri', search: 'mozzarella part skim', inferred:true },
+    { ix: 6, name: 'Chicken, broilers or fryers, breast, meat only, cooked, roasted', search: 'chicken breast cooked roasted' },
   ] });
   const R = r.j.results;
-  ok(r.s === 200 && R[0].ref.id === '101' && !R[0].ref.accepted && R[0].ref.profile.id === 'usda:101:fdc-v2' && R[0].ref.per100.sodium === 74, 'lookup: pişmiş tavuk USDA adayı, otomatik onaylanmıyor');
-  ok(R[0].ref.per100.vitD === 0.1 && R[0].ref.per100.b12 === 0.34, 'lookup: mikro besinler USDA\'dan geldi');
-  ok(R[1].ref && R[1].ref.accepted === false && R[1].ref.id === '200', 'lookup: uyuşmayan USDA adayı öneri olarak döndü, kabul edilmedi');
+  ok(r.s === 200 && R[0].ref === null, 'lookup: derisiz tavuk referansı derili tavuk girdisine sunulmaz');
+  ok(R[6].ref?.accepted && R[6].ref.profile.id==='usda:101:fdc-v2' && R[6].ref.per100.sodium===74 &&
+    R[6].ref.per100.vitD===0.1 && R[6].ref.per100.b12===0.34, 'lookup: tam eşleşen USDA profili mikro besinleriyle doğrudan uygulanır');
+  ok(R[1].ref === null, 'lookup: uyuşmayan USDA adayı öneri olarak sunulmaz');
   ok(R[2].ref === null, 'lookup: aramasız (Türk yemeği) kalem atlandı');
-  ok(R[3].ref?.source === 'off' && !R[3].ref.accepted, 'lookup: markalı ürün arama sonucu kullanıcı onayı gerektiriyor');
+  ok(R[3].ref?.source === 'off' && R[3].ref.accepted, 'lookup: tam adı ve markası eşleşen ürün otomatik uygulanır');
   ok(R[4].ref.accepted && R[4].ref.per100.sodium === 100 && R[4].ref.per100.calcium === 120 && near(R[4].ref.per100.vitD, 5, 1e-10), 'lookup: barkod doğrudan kabul, gram → mg/mcg doğru');
+  ok(R[5].ref === null && R[5].why === 'no_match', 'lookup: yarım yağlı kaşara mozzarella profili sunulmaz');
   const before = { ...hits };
   r = await call('POST', '/api/lookup', { items: [{ ix: 0, name: 'tavuk', search: 'chicken breast cooked roasted', ai: { kcal: 165, protein: 31, carbs: 0, fat: 3.6 } }] });
   ok(r.j.results[0].ref.accepted && /^usda:/.test(r.j.results[0].ref.id) && hits.usda === before.usda, 'bilinen yerel kayıt USDA sorgusuna ihtiyaç duymadı');
@@ -164,9 +161,9 @@ try {
   ]});
   const automatic=r.j.results.map(item=>item.ref);
   ok(automatic[0].id==='usda:170886:sr2018-v2' && automatic[0].accepted && /yağ oranı/i.test(automatic[0].note), 'kaymaksız yoğurdun yerel referansı otomatik kullanılır ve varsayım açıklanır');
-  ok(!automatic[1].accepted, 'pişmiş ve çiğ arasındaki çelişkide referans aday kalır');
+  ok(automatic[1]===null, 'pişmiş ve çiğ arasındaki çelişkide referans sunulmaz');
   ok(automatic[2].profile.id==='usda:100:fdc-v2' && automatic[2].accepted, 'USDA aramasında benzersiz tam ad eşleşmesi otomatik kullanılır');
-  ok(!automatic[3].accepted, 'modelin arama terimi tek başına ürünün kimliğini doğrulamaz');
+  ok(automatic[3]===null, 'modelin arama terimi tek başına ürünün kimliğini doğrulamaz');
   ok(!automatic[4]?.accepted && !automatic[5]?.accepted, 'CoFID basmati verisi yeni hesaplamada bir USDA kaydı olarak kullanılmaz');
   ok(!automatic[6]?.accepted, 'model basmati çeşidini atladığında genel pirinç kaydı otomatik kullanılmaz');
 

@@ -132,16 +132,6 @@ export function plausibleMacros(p) {
 }
 const hasCore = p => ['kcal', 'protein', 'carbs', 'fat'].filter(k => p[k] !== undefined).length;
 
-export function pickBest(candidates, terms = []) {
-  const scores = candidates.map(candidate => {
-    const words = new Set(candidate.name.toLowerCase().split(/[^\p{L}\d]+/u));
-    const hits = terms.filter(term => words.has(term)).length;
-    return {candidate, hits};
-  });
-  scores.sort((a, b) => b.hits - a.hits || a.candidate.id.localeCompare(b.candidate.id, 'en', {numeric:true}));
-  return scores[0]?.candidate || null;
-}
-
 /* ------------------------------------------------------------------ istemciler */
 export function createRefDb({ env, cache }) {
   const USDA_BASE = (env.USDA_BASE || 'https://api.nal.usda.gov/fdc/v1').replace(/\/$/, '');
