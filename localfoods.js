@@ -9,6 +9,7 @@ import { plausibleProfile, quantity } from './public/nutrition.js';
 export const norm = s => String(s == null ? '' : s).toLocaleLowerCase('tr').replace(/ı/g, 'i').normalize('NFD').replace(/[̀-ͯ]/g, '')
   .replace(/[^a-z0-9.,/\s%-]/g, ' ').replace(/\s+/g, ' ').trim();
 
+
 const NUMW = { bir: 1, iki: 2, uc: 3, dort: 4, bes: 5, alti: 6, yedi: 7, sekiz: 8, dokuz: 9, on: 10, yarim: 0.5, ceyrek: 0.25 };
 // birim anahtarı -> { k: tür, f: çarpan }  (k: 'g' gram, 'ml' ≈ gram, 'adet', 'dilim', 'bardak', 'ykasik', 'tkasik', 'ckasik', 'kase', 'tabak', 'porsiyon', 'avuc', 'paket', 'kutu', 'sise')
 /** @type {[string[], {k: string, f?: number}][]} */
@@ -383,7 +384,7 @@ const exactAliases = new Map(ALIASES.flatMap(a => a.k.map(key => [norm(key), a])
 const approximateNames = new Set(['suzme yogurt', 'kasar', 'kashar', 'lor', 'kofte', 'pide', 'lavas', 'kuru fasulye']);
 
 export function createLocalFoods({ file, verifiedFile = path.join(path.dirname(file), 'verified-foods.json'), updatesFile = path.join(path.dirname(file), 'usda-nutrient-updates.json') }) {
-  let db = null, byDesc, byId, profiles, exactProfiles, beefProfiles, updates;
+  let db = null, byDesc, byId, profiles, byProfileId, exactProfiles, beefProfiles, updates;
   function load() {
     if (db) return db;
     const j = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -407,7 +408,8 @@ export function createLocalFoods({ file, verifiedFile = path.join(path.dirname(f
         for (const alias of aliases) beefProfiles.set(beefKey(norm(alias)), profile);
       }
     }
-    exactProfiles = new Map(profiles.flatMap(p => p.aliases.map(name => [norm(name), p])));
+    byProfileId = new Map(profiles.map(p => [p.id, p]));
+    exactProfiles = new Map(profiles.filter(p => p.source === 'USDA').flatMap(p => p.aliases.map(name => [norm(name), p])));
     return db;
   }
   function usdaProfile(food, historic = false) {
@@ -463,7 +465,8 @@ export function createLocalFoods({ file, verifiedFile = path.join(path.dirname(f
     const isGroundMeat = groundMeat.test(key);
     const profile = exactProfiles.get(key) || exactProfiles.get(reordered) || exactProfiles.get(reordered.replace(/\bpirinci\b/g, 'pirinc')) ||
       (isGroundMeat && beefProfiles.get(beefKey(key)));
-    if (profile) return {profile, alias: profile.pieceGrams ? {p:profile.pieceGrams, u:{adet:profile.pieceGrams}} : {p: 100}};
+    if (profile) return {profile, alias: {p:profile.pieceGrams || 100,
+      ...(profile.pieceGrams && {u:{adet:profile.pieceGrams}})}};
     if (variableCheese.test(key) || /\bbasmati\b/.test(key) || (isGroundMeat && /\b(cig|pismis|yagli|yagsiz|kavrulmus)\b|%/.test(key))) return {};
     const exactOnly = strict || /\b(?:yumurta(?:nin)?|cig|pismis|haslanmis|kizarmis|kizartilmis)\b/.test(key);
     const alias = exactAliases.get(key) || exactAliases.get(reordered) || (!exactOnly && aliasMatch(key)?.alias);
@@ -476,11 +479,11 @@ export function createLocalFoods({ file, verifiedFile = path.join(path.dirname(f
     const {profile,alias} = match(name, true);
     if (!profile) return null;
     const sourceId = /^usda:(\d+):/.exec(profile.id)?.[1];
-    return {...profile,note:alias.note,referenceName:byId.get(sourceId)?.d || profile.referenceName || profile.name};
+    return {...profile,note:alias.note || profile.note,referenceName:byId.get(sourceId)?.d || profile.referenceName || profile.name};
   }
   function profileById(id) {
     load();
-    const curated = profiles.find(p => p.id === id);
+    const curated = byProfileId.get(id);
     if (curated) return curated;
     const match = /^usda:(\d+):sr2018(-v2)?$/.exec(id);
     const food = match && byId.get(match[1]);
@@ -491,19 +494,21 @@ export function createLocalFoods({ file, verifiedFile = path.join(path.dirname(f
     const tokens = norm(query).split(' ').filter(Boolean);
     if (!tokens.length) return [];
     const matches = names => names.some(n => tokens.every(t => norm(n).split(' ').some(w => w.startsWith(t))));
-    const curated = profiles.filter(p => matches([p.name, ...p.aliases]));
+    const curated = profiles.filter(p => p.source === 'USDA' && matches([p.name, ...p.aliases]));
     const foods = ALIASES.flatMap(alias => {
       if (!alias.q.startsWith('=') || !matches(alias.k.filter(key => !approximateNames.has(key)))) return [];
       const food = byDesc.get(alias.q.slice(1));
       return food ? [{...usdaProfile(food), displayName:alias.k[0]}] : [];
     });
-    return [...new Map([...curated, ...foods].map(profile => [profile.id, profile])).values()];
+    const exactId = match(query, true).profile?.id;
+    return [...new Map([...curated, ...foods].map(profile => [profile.id, profile])).values()]
+      .sort((a, b) => Number(b.id === exactId) - Number(a.id === exactId));
   }
-  function estimate(text, { strict = false, usdaOnly = false } = {}) {
+  function estimate(text, {strict = false} = {}) {
     load();
     const items = [], unmatched = [], remaining = [], issues = [];
     const segments = estimateSegments(text);
-    for (const {text:seg, item:it, component, issue} of segments) {
+    for (const {text:seg, item:it, issue} of segments) {
       if (issue) { issues.push(issue); continue; }
       if (it.ambiguous) {
         issues.push(`“${seg}” içinde birden fazla miktar veya aralık var. Tek besinse kesin miktarı yaz. Birden fazla besinse virgülle ayır.`);
@@ -518,9 +523,8 @@ export function createLocalFoods({ file, verifiedFile = path.join(path.dirname(f
       const shown = it.shown.charAt(0).toLocaleUpperCase('tr') + it.shown.slice(1);
       const rest = {text:seg, name:shown, hasQuantity:it.qty !== null, g:explicitGrams(it),
         ...(variableCheese.test(it.name) && {needsLabel:true})};
-      if (!profile || (usdaOnly && profile.source !== 'USDA') || (strict && !plausibleProfile(profile.per100, profile.trace))) {
-        if (component && !usdaOnly) issues.push(`${shown} için bu hazırlama şekline ait doğrulanmış kayıt bulunamadı.`);
-        else { unmatched.push(shown); remaining.push(rest); }
+      if (!profile || (strict && !plausibleProfile(profile.per100, profile.trace))) {
+        unmatched.push(shown); remaining.push(rest);
         continue;
       }
       let g = null, how = '';
@@ -538,11 +542,10 @@ export function createLocalFoods({ file, verifiedFile = path.join(path.dirname(f
       g = quantity(g);
       if (!g) { unmatched.push(shown); remaining.push(rest); continue; }
       const notes = [];
-      if (strict && profile.aliases && profile.id.startsWith('usda:')) notes.push('Yüzde, çiğ ürünün yağ oranıdır. Pişmiş kayıtta USDA’nın tavada kavrulmuş kıyma örneği kullanılır.');
-      if (strict && profile.id.startsWith('cofid:11-')) notes.push('Markasız beyaz veya esmer basmati için CoFID ortalaması kullanılır.');
+      if (strict && beefProfiles.get(beefKey(norm(it.name)))?.id === profile.id) notes.push('Yüzde, çiğ ürünün yağ oranıdır. Pişmiş kayıtta USDA’nın tavada kavrulmuş kıyma örneği kullanılır.');
       if (it.count !== null) notes.push(`${it.count} adet yerine yazdığın ${g} g esas alındı.`);
       if (how) notes.push(how + '.');
-      if (alias.note) notes.push(alias.note + '.');
+      if (alias.note || profile.note) notes.push((alias.note || profile.note) + '.');
       items.push({ name: shown, qty: [it.qty === null ? '' : String(it.qty), it.unit ? unitLabel(it.unit) : (it.qty === null ? '' : 'adet')].filter(Boolean).join(' '),
         inputGrams: explicitGrams(it),
         g, conf: strict ? (how || alias.note ? 'orta' : 'yüksek') : 'düşük', basis: 'veri tabanı', note: notes.join(' '), search: null, brand: null, barcode: null,

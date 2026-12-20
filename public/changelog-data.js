@@ -272,5 +272,10 @@ window.CHANGELOG = [
       ['iyi', 'Önizlemede “Neden orta?” ve “Neden düşük?” başlıkları güven düzeyinin gerekçesini gösteriyor.']],
     commits: [
       ['068910a', '2026-12-19 18:30', 'Besin aramasını ve Sağlık kalori eşitlemesini düzelt'],
+      ['3b8c114', '2026-12-19 18:49', 'Eşleşen besin referanslarını otomatik uygula'],
     ] },
+  { v: 'v0.42', d: '2026-12-20 11:54', title: 'USDA ile besin takibi', items: [
+      ['fix', 'Yeni yemek hesaplamaları USDA FoodData Central verisini kullanıyor. Uygun kayıt bulunmazsa yapay zekâ tahmini gösteriliyor.'],
+      ['fix', 'Markasız, gramajı belli USDA eşleşmeleri yüksek güvenle gösteriliyor. Çiğ beyaz, pişmiş beyaz ve çiğ esmer basmati ayrılıyor.'],
+      ['iyi', 'Ayrı Akıllı Diyet modülü kaldırıldı. Önceki diyet planları ve günlükler veritabanında saklanıyor.']] },
 ];

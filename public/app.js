@@ -1,7 +1,6 @@
 
 import { MACROS, applyMealNutrition, calorieBalance, carbsForEnergy, energyCheck, nutrientValues, nutritionCoverage, nutritionEvidence, plausibleProfile, portionNutrition, quantity, roundNutrition, scaleNutrition, sumNutrition, supplementNutrition, usesSeparateActivity } from './nutrition.js';
 import { intakeReferences, intakeUpperLimits } from './nutrition-reference.js';
-import { dietFoodPreview, dietView } from './diet-view.js';
 /* ---------- yardımcılar ---------- */
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const pad=n=>String(n).padStart(2,'0');
@@ -54,8 +53,7 @@ const defaultS=()=>({profile:{sex:'m',age:'',height:'',weight:'',act:'1.55',goal
 let S=defaultS();
 const chatDefault=()=>({sessions:[],sid:null,title:'',msgs:[],imgs:[],busy:false,err:'',draft:'',open:false,loading:false,loadingMsgs:false,booted:false,rec:false});
 const hr=new Date().getHours();
-const dietDefault=()=>({snapshot:null,error:'',loading:false,busy:false,readVersion:0,step:null,draft:null,preview:null,checkDraft:null,foodQuery:'',foodResults:null,foodDraft:null,offset:0,historyId:null});
-let V={diet:dietDefault(),sys:{open:false,busy:false,data:null,err:''},tab:'today',date:TODAY,food:'',mealType:hr<11?'Kahvaltı':hr<16?'Öğle':hr<21?'Akşam':'Atıştırmalık',preview:null,pnotes:[],busy:false,busyMsg:'',err:'',edit:null,undo:null,
+let V={sys:{open:false,busy:false,data:null,err:''},tab:'today',date:TODAY,food:'',mealType:hr<11?'Kahvaltı':hr<16?'Öğle':hr<21?'Akşam':'Atıştırmalık',preview:null,pnotes:[],busy:false,busyMsg:'',err:'',edit:null,undo:null,
   fimgs:[],simgs:[],cap:null,og:{0:true},
   coach:'',coachBusy:false,range:14,
   chat:chatDefault(),
@@ -341,7 +339,6 @@ async function api(path,opts){
   if(!r.ok){
     const err=new Error((j&&j.error)||('Sunucu hatası ('+r.status+')'));
     err.code=(j&&j.code)||('http_'+r.status);err.status=r.status;
-    if(j?.code==='diet_disabled')AUTH.config.diet=false;
     if(r.status===401&&!/^\/(login|me|register|reset)/.test(path))unauth();
     throw err;
   }
@@ -371,7 +368,6 @@ async function enterApp(user){
   await load();
   await loadBurn();
   V.chat=chatDefault();
-  V.diet=dietDefault();
   applyTheme();
   setTimeout(pushInit,1500);
   Object.assign(V,{tab:S.goals.kcal?'today':'settings',st:'profile',date:TODAY,preview:null,pnotes:[],food:'',err:'',edit:null,undo:null,fimgs:[],simgs:[],spreview:null,sedit:null,coach:'',smsg:null,newCode:null,pending:null,aerr:''});
@@ -386,88 +382,9 @@ async function leaveApp(){
   try{await api('/logout',{method:'POST'})}catch(e){}
   try{localStorage.removeItem('spor-hocam-last')}catch(e){}
   AUTH.cur=null;col=null;dirty.clear();S=defaultS();applyTheme();
-  Object.assign(V,{am:'login',aerr:'',pending:null,smsg:null,newCode:null,chat:chatDefault(),diet:dietDefault()});
-}
-async function dietRefresh(checkDate){
-  const state=V.diet,user=AUTH.cur?.id;
-  if(!user||state.busy)return;
-  const readVersion=++state.readVersion;
-  state.loading=true;state.error='';
-  if(V.tab==='diet')render();
-  try{
-    const query=new URLSearchParams({offset:String(state.offset)});
-    if(state.historyId)query.set('history',state.historyId);
-    const day=checkDate||state.snapshot?.checkDate;
-    if(day&&day!==state.snapshot?.today)query.set('day',day);
-    const snapshot=await api('/diet?'+query);
-    if(state.readVersion===readVersion&&V.diet===state&&AUTH.cur?.id===user)state.snapshot=snapshot;
-  }catch(error){
-    if(state.readVersion===readVersion)state.error=errMsg(error);
-  }finally{
-    if(state.readVersion===readVersion){
-      state.loading=false;
-      if(V.tab==='diet'&&V.diet===state)render();
-    }
-  }
-}
-function dietRead(fd){
-  const state=V.diet,next={...state.draft,...Object.fromEntries(fd)};
-  if(state.step===1){
-    next.trainingDays=next.training==='0'?[]:fd.getAll('trainingDays').map(Number);
-    next.cycle=next.training!=='0'&&fd.has('cycle');
-  }
-  state.draft=next;
-}
-async function dietMutate(path,body){
-  const state=V.diet,plan=state.snapshot?.plan,user=AUTH.cur?.id;
-  if(state.busy||!user)return;
-  state.readVersion++;state.loading=false;state.busy=true;state.error='';
-  try{
-    const result=await api('/diet/'+path,{method:'POST',body:{id:plan?.id,revision:plan?.revision,...body}});
-    if(V.diet!==state||AUTH.cur?.id!==user)return;
-    state.snapshot=result;state.preview=null;state.step=null;state.foodDraft=null;state.checkDraft=null;
-    state.offset=0;state.historyId=null;
-  }catch(error){state.error=errMsg(error)}
-  finally{state.busy=false;if(V.diet===state)render()}
-}
-function dietCheckFields(fd){
-  return {...Object.fromEntries(fd),trained:fd.has('trained')};
+  Object.assign(V,{am:'login',aerr:'',pending:null,smsg:null,newCode:null,chat:chatDefault()});
 }
 const FORMS={
-  async dietwizard(fd){
-    const state=V.diet;
-    dietRead(fd);state.error='';
-    if(state.step<2){state.step++;return}
-    const inputs=state.draft;
-    if(inputs.trainingDays.length&&inputs.trainingDays.length!==Number(inputs.training)){
-      state.error='Seçili antrenman günleri haftalık sayıyla aynı olmalı.';state.step=1;return;
-    }
-    try{
-      const result=await api('/diet/preview',{method:'POST',body:inputs});
-      if(V.diet===state){state.preview=result.preview;state.step=3}
-    }catch(error){state.error=errMsg(error)}
-  },
-  async dietsearch(fd){
-    const state=V.diet;
-    const q=String(fd.get('q')||'').trim();
-    state.foodQuery=q;state.error='';state.foodDraft=null;state.foodResults=null;
-    if(q.length<2){state.error='Arama için en az iki karakter yaz.';return}
-    try{
-      const r=await api('/foods/search?q='+encodeURIComponent(q)+'&limit=16&online=1');
-      if(V.diet===state&&state.foodQuery.trim()===q)state.foodResults=r.items.flatMap(item=>item.profile?[{...item.profile,name:item.name}]:[]);
-    }catch(error){if(V.diet===state&&state.foodQuery.trim()===q)state.error=errMsg(error)}
-  },
-  dietfood(fd){
-    const state=V.diet,food=state.foodDraft;
-    if(!food||state.loading)return;
-    Object.assign(food,Object.fromEntries(fd));
-    return dietMutate('food',{action:food.entryId?'edit':'add',date:state.snapshot.checkDate,entryId:food.entryId,foodId:food.foodId,grams:food.grams,meal:food.meal});
-  },
-  dietcheck(fd){
-    const state=V.diet;
-    state.checkDraft=dietCheckFields(fd);
-    return dietMutate('checkin',{date:state.snapshot.checkDate,...state.checkDraft});
-  },
   manualfood(fd){
     const name=String(fd.get('name')||'').trim(),g=quantity(fd.get('g'));
     const per100=nutrientValues(Object.fromEntries(fd));
@@ -562,11 +479,10 @@ const FORMS={
     V.adm.newInvite=r.code;V.adm.data=await api('/admin/overview');
   },
   async adm_settings(fd){
-    const body={registration:String(fd.get('registration')),aiUserLimit:String(fd.get('aiUserLimit')),aiGlobalLimit:String(fd.get('aiGlobalLimit')),maxUsers:String(fd.get('maxUsers')),showAccessLog:fd.get('showAccessLog')==='on',chatEnabled:fd.get('chatEnabled')==='on',dietEnabled:fd.get('dietEnabled')==='on'};
+    const body={registration:String(fd.get('registration')),aiUserLimit:String(fd.get('aiUserLimit')),aiGlobalLimit:String(fd.get('aiGlobalLimit')),maxUsers:String(fd.get('maxUsers')),showAccessLog:fd.get('showAccessLog')==='on',chatEnabled:fd.get('chatEnabled')==='on'};
     if(body.registration===V.adm.data?.settings.registration)delete body.registration;
     const pw=String(fd.get('adminPassword')||'');if(pw)body.adminPassword=pw;
     await api('/admin/settings',{method:'POST',body});
-    AUTH.config.diet=body.dietEnabled;
     V.adm.data=await api('/admin/overview');V.smsg={ok:true,t:'Ayarlar kaydedildi.'};
     // sohbet açılıp kapandıysa kendi ekranında da hemen görünsün
     try{const me=await api('/me');if(me&&me.config)AUTH.config=me.config}catch(e){}
@@ -620,7 +536,7 @@ const FORMS={
     Object.keys(chunkN).forEach(k=>delete chunkN[k]);
     HB={};SL={};SLM={last:null,info:null}; // sunucu yakılan kalori ve uyku kayıtlarını da sildi
     S=defaultS();applyTheme();
-    Object.assign(V,{tab:'settings',st:'data',preview:null,spreview:null,edit:null,undo:null,smsg:{ok:true,t:'Tüm verilerin silindi. Hesabın duruyor.'},chat:chatDefault(),diet:dietDefault()});
+    Object.assign(V,{tab:'settings',st:'data',preview:null,spreview:null,edit:null,undo:null,smsg:{ok:true,t:'Tüm verilerin silindi. Hesabın duruyor.'},chat:chatDefault()});
   }
 };
 const AUTHFORMS=['login','register','reset','force'];
@@ -1047,7 +963,7 @@ const nSummary=n=>`P ${nutrientText(n.protein)} · K ${nutrientText(n.carbs)} ·
 const foodNameKey=s=>String(s??'').trim().toLocaleLowerCase('tr').replace(/\s+/g,' ');
 const mealEvidence=meal=>meal.nutritionEvidence||nutritionEvidence(meal.basis,meal.foodId);
 const canCorrectMeal=meal=>!meal.nutritionCorrectionId&&quantity(meal.g)&&(!meal.foodId||String(meal.foodId).endsWith(':sr2018')||/\([^)]*(?:sarı|beyaz|akı)/iu.test(meal.name));
-const lookupMealText=(text,usdaOnly=false)=>api('/offline-estimate',{method:'POST',body:{text,strict:true,usdaOnly}});
+const lookupMealText=text=>api('/offline-estimate',{method:'POST',body:{text,strict:true}});
 function foodConfidenceReason(food){
   if(!['orta','düşük'].includes(food.conf))return '';
   if(food.invalidGrams)return 'Porsiyon miktarı doğrulanamadı.';
@@ -1060,7 +976,6 @@ function foodConfidenceReason(food){
     if(food.energyMismatch)return 'Kaynağın kalorisi ile makrolardan hesaplanan enerji arasında belirgin fark var.';
     if(food.basis==='etiket okuma')return 'Değerler etiket fotoğrafından okundu. 100 g değerlerini ve porsiyonu etiketle karşılaştır.';
     if(food.basis==='kullanıcı girdisi')return 'Girdiğin besin değerleri kullanıldı. Bu değerler ayrıca bir kaynakla doğrulanmadı.';
-    if(food.basis==='Open Food Facts'&&!food.note)return 'Değerler topluluk veri tabanından alındı. Paketin güncel etiketini kontrol et.';
     return food.note||'Bu kayıtta güven düzeyinin gerekçesi saklanmamış.';
   }
   if(food.basis==='etiket okuma')return food.energyMismatch
@@ -1068,7 +983,7 @@ function foodConfidenceReason(food){
     :'Etiketteki değerler güvenle okunamadı.';
   if(food.photo||food.basis==='fotoğraf')return 'Besin veya miktar fotoğraftan tahmin edildi.';
   if(food.referenceUnavailable)return 'Bir besin kaynağına ulaşılamadı. Değerler yapay zekâ tahmini.';
-  if(!food.foodId)return 'Uygun USDA veya Open Food Facts kaydı bulunamadı. Değerler yapay zekâ tahmini.';
+  if(!food.foodId)return 'Uygun USDA kaydı bulunamadı. Değerler yapay zekâ tahmini.';
   return 'Besin veya porsiyon bilgisi kesinleşmedi.';
 }
 function foodPreviewReason(food){
@@ -1077,7 +992,7 @@ function foodPreviewReason(food){
 }
 function savedFoodPreview(item){
   if(item.hasQuantity&&!item.g)return null;
-  const matches=S.lib.filter(x=>/^(usda|off):/.test(x.foodId)&&foodNameKey(x.name)===foodNameKey(item.name));
+  const matches=S.lib.filter(x=>String(x.foodId||'').startsWith('usda:')&&foodNameKey(x.name)===foodNameKey(item.name));
   if(matches.length!==1)return null;
   const saved=matches[0],g=quantity(saved.g);
   if(!g)return null;
@@ -1143,7 +1058,7 @@ function toPreviewFood(i){
   if(energy?.flagged)flags.push('Enerji ile makrolar arasında belirgin fark var. Kaynaktaki değerler korundu.');
   const lo=num(i.gLow),hi=num(i.gHigh),range=(lo>0&&hi>=lo&&lo<=g&&g<=hi&&hi/lo<=6)?[lo,hi]:null;
   const photo=i.basis==='fotoğraf';
-  const refConfidence=['USDA','CoFID'].includes(ref?.source)?'yüksek':'orta';
+  const refConfidence=ref?.source==='USDA'?'yüksek':'orta';
   let conf=(useRef?(i.profile&&i.conf)||refConfidence:i.conf)||'orta';
   const incomplete=MACROS.some(k=>per100[k]===undefined&&!trace?.includes(k));
   if(conf==='yüksek'&&(photo||i.inferredReference||!parsedGrams||energy?.flagged||incomplete))conf='orta';
@@ -1155,10 +1070,10 @@ function toPreviewFood(i){
     n:portionNutrition(per100,g),saved:false,ref,useRef,foodId:useRef?ref.id:(i.foodId||null),nutritionTrace:trace,nutritionPartial:useRef?ref.partial:i.nutritionPartial,
     missing:useRef?MICRO_KEYS.filter(k=>per100[k]===undefined).length:0};
 }
-function withRef(item,result){
+function withRef(item,result,exactInput){
   const ref=result?.ref?.profile;
   if(!ref||result.ref.accepted!==true)return item;
-  return {...item,ref,useRef:true,inferredReference:true,note:result.ref.note||''};
+  return {...item,ref,useRef:true,inferredReference:!exactInput,note:result.ref.note||''};
 }
 const FOOD_DRAFT_FIELDS=new Set(['name','qty','g','conf','basis','note','gLow','gHigh','search','brand','per100']);
 function foodDraft(item){
@@ -1166,9 +1081,9 @@ function foodDraft(item){
 }
 function barcodeItem(p){
   const name=[p.brand,p.name].filter(Boolean).join(' ')||'Ürün '+p.id;
-  return toPreviewFood({name,qty:p.quantity?('Paket: '+p.quantity):'',g:p.servingG||100,conf:'orta',
-    basis:'Open Food Facts',per100:p.per100,profile:p.profile,
-    note:p.servingG?'Open Food Facts topluluk verisi; paketteki etikete göre kontrol et.':'Porsiyon bilgisi yok; miktarı (g) kendin gir.'});
+  return toPreviewFood({name,qty:p.quantity?('Paket: '+p.quantity):'',g:p.servingG||100,conf:p.servingG?'yüksek':'orta',
+    basis:'USDA',per100:p.per100,profile:p.profile,
+    note:p.servingG?'':'Kaynakta porsiyon gramajı yok. Yediğin miktarı gir.'});
 }
 function mealFromPreview(item,type){
   const meal={v:3,type,name:item.name,qty:`${f1(item.g)} g`,conf:item.conf,basis:item.basis,nutritionEvidence:nutritionEvidence(item.basis,item.foodId),
@@ -1185,7 +1100,7 @@ async function addShortcutMeal(record,library=false){
   let meal;
   try{
     if(grams&&!record.foodId&&(evidence==='estimate'||(evidence==='unknown'&&record.conf==='düşük'))){
-      const {items,issues,remaining}=await lookupMealText(`${grams} g ${record.name}`,true);
+      const {items,issues,remaining}=await lookupMealText(`${grams} g ${record.name}`);
       const item=items.length===1&&!issues?.length&&!remaining?.length&&items[0];
       if(item?.profile&&item.g===grams)meal=mealFromPreview(toPreviewFood(item),type);
     }
@@ -1951,20 +1866,20 @@ function injCard(){
       <button class="chip ${x.on?'on':''}" style="margin:0" data-a="injtog" data-id="${esc(x.id)}">${x.on?'İyileşti':'Tekrar aktif'}</button><button class="ghost" data-a="injdel" data-id="${esc(x.id)}" aria-label="Notu sil">✕</button></div>`).join(''):''}
     <div class="row" style="gap:6px;margin-top:12px;flex-wrap:wrap"><select id="injarea" aria-label="Bölge" style="flex:1;min-width:120px">${INJ_AREAS.map(a=>`<option>${a}</option>`).join('')}</select><input id="injnote" placeholder="not (örn. sağ, squat'ta sızlıyor)" maxlength="80" aria-label="Not" style="flex:2;min-width:140px" autocomplete="off"><button class="btn sm" data-a="injadd" style="min-width:64px">Ekle</button></div></div>`;
 }
-/* ---------- USDA ve Open Food Facts ürün arama ---------- */
+/* ---------- USDA ürün arama ---------- */
 function fsResHtml(){
   const F=V.fs;
-  if(F.busy)return '<p class="small mut" role="status">Open Food Facts’te aranıyor…</p>';
+  if(F.busy)return '<p class="small mut" role="status">USDA’da aranıyor…</p>';
   if(F.err)return `<p class="small" style="color:var(--bad)">${esc(F.err)}</p>${F.online?'<button class="chip" data-a="fsremote">Tekrar ara</button>':''}`;
   if(F.info===false&&!F.res?.length&&F.q.trim().length<2)return '<p class="small mut">Yerel besinleri burada arayabilir, paketli ürünler için barkod okutabilirsin.</p>';
   if(!F.res)return '';
   if(!F.res.length)return F.q.trim().length<2?'':`<p class="small mut">“${esc(F.q)}” için sonuç yok.</p>${F.online
     ?'<p class="small mut">Ürün adını yazıyla hesaplat veya barkodu dene.</p>'
-    :'<button class="chip" data-a="fsremote">Open Food Facts’te ara</button>'}`;
+    :'<button class="chip" data-a="fsremote">USDA’da ara</button>'}`;
   return F.res.map((r,i)=>{
     const p=r.per100,sg=r.servingG,title=`${r.brand?esc(r.brand)+' · ':''}${esc(r.name)}`;
     return `<div class="meal" style="align-items:center"><div class="grow"><div>${title}</div><div class="mut small num">100 g: ${r0(p.kcal)} kcal · P ${p.protein===undefined?'–':f1(p.protein)} · K ${p.carbs===undefined?'–':f1(p.carbs)} · Y ${p.fat===undefined?'–':f1(p.fat)}${sg?` · porsiyon ${r0(sg)} g ≈ ${r0(p.kcal*sg/100)} kcal`:''}${r.nutri?` · Nutri-Score ${esc(r.nutri.toUpperCase())}`:''}</div></div><button class="chip on" style="margin:0" data-a="fspick" data-ix="${i}">Ekle</button></div>`;
-  }).join('')+'<p class="note">USDA FoodData Central ve Open Food Facts. Paketli ürün değerlerini etiketle karşılaştır.</p>';
+  }).join('')+'<p class="note">Kaynak: USDA FoodData Central.</p>';
 }
 function fsCard(){
   if(!V.fs.open)return '';
@@ -2100,7 +2015,7 @@ function viewToday(){
     ${(()=>{const ff=freqFoods();return ff.length?`<div class="small mut" style="margin:12px 0 6px">Sık yediklerin</div>${ff.map((x,i)=>`<button class="chip" data-a="qadd" data-ix="${i}">${esc(x.it.name)} · ${x.it.kcal===undefined?'–':r0(num(x.it.kcal))}</button>`).join('')}`:''})()}
   </div>`;
   if(V.bc.open){
-    h+=`<div class="card" id="bccard"><h3>Barkodla ekle</h3><p class="mut small" style="margin:4px 0 8px">Paketli ürünün barkod numarasını yaz ya da kamerayla tara. Değerler Open Food Facts veritabanından gelir (topluluk verisi; etiketle karşılaştırman iyi olur).</p>
+    h+=`<div class="card" id="bccard"><h3>Barkodla ekle</h3><p class="mut small" style="margin:4px 0 8px">Paketli ürünün barkod numarasını yaz ya da kamerayla tara. Paketli ürünün değerleri USDA FoodData Central’dan alınır.</p>
       <div class="row"><input data-i="bc" inputmode="numeric" placeholder="örn. 8690504010001" value="${esc(V.bc.code)}" aria-label="Barkod numarası"><button class="btn sm" data-a="bcsearch" ${V.bc.busy?'disabled':''} style="min-width:72px">${V.bc.busy?'…':'Ara'}</button></div>
       <div class="btnrow" style="margin-top:8px">${camOk()?`<button class="btn alt sm" data-a="bcscan">📷 Kamerayla tara</button>`:''}<label class="btn alt sm filebtn">🖼 Fotoğraftan oku<input type="file" accept="image/*" data-i="bcfile" style="display:none"></label></div>
       <p class="mut small" style="margin:6px 0 0">Kontrol hanesi geçmeyen (yanlış okunmuş) barkodlar otomatik reddedilir.</p>
@@ -2817,7 +2732,7 @@ function setData(){
   if(S.lib.length)h+=`<div class="card"><h3>Ürünlerim</h3><p class="mut small" style="margin:4px 0 6px">Kaydettiğin ürünlerin besin değerleri tekrar kullanılabilir.</p>${S.lib.map(x=>`<div class="meal"><div class="grow"><div>${esc(x.name)}</div><div class="mut small">${f1(x.g)} g · ${r0(x.n.kcal||0)} kcal · ${nSummary(x.n)}</div></div><button class="ghost" data-a="ldel" data-id="${x.id}" aria-label="Sil">✕</button></div>`).join('')}</div>`;
   h+=`<div class="card warn"><h3>Tüm verilerimi sil</h3><p class="small" style="margin:6px 0 0">Yemek, su, takviye, profil ve ürün kayıtların silinir; hesabın kalır. Geri alınamaz.</p>
     <form data-f="wipe" autocomplete="off"><div style="margin-top:10px"><label for="wc2">Onaylamak için SİL yaz</label><input id="wc2" name="c" autocapitalize="characters" autocomplete="off" required></div><button class="btn full" style="margin-top:12px;background:var(--bad);color:#fff">Tüm verilerimi sil</button></form></div>`;
-  h+=`<p class="note">Referans besin verileri: USDA FoodData Central (kamu malı) ve Open Food Facts (ODbL lisanslı topluluk verisi).</p>`;
+  h+=`<p class="note">Besin referansı: USDA FoodData Central.</p>`;
   return h;
 }
 function setHealth(){
@@ -3029,7 +2944,6 @@ function admSystem(){
     <div class="grid2" style="margin-top:10px"><div><label for="su">Kişi başı günlük YZ limiti</label><input id="su" name="aiUserLimit" inputmode="numeric" value="${S_.aiUserLimit}"></div><div><label for="sg">Toplam günlük YZ limiti</label><input id="sg" name="aiGlobalLimit" inputmode="numeric" value="${S_.aiGlobalLimit}"></div>
     <div><label for="sm2">En fazla kullanıcı</label><input id="sm2" name="maxUsers" inputmode="numeric" value="${S_.maxUsers}"></div></div>
     <label class="chk" style="margin-top:14px;align-items:flex-start"><input type="checkbox" name="chatEnabled" ${S_.chatEnabled?'checked':''} style="margin-top:2px"><span>💬 Sohbet sekmesi açık <span class="mut small">(kapatınca sohbet sekmesi yönetici dahil herkese kaybolur ve asistana mesaj gönderilemez. Sohbetler silinmez; yeniden açınca aynı yerlerinde geri gelir. Diğer yapay zekâ özellikleri —koç yorumu, takviye ve etiket okuma— bundan etkilenmez.)</span></span></label>
-    <label class="chk" style="margin-top:14px;align-items:flex-start"><input type="checkbox" name="dietEnabled" ${S_.dietEnabled?'checked':''} style="margin-top:2px"><span>Diyet sekmesi açık <span class="mut small">Kapattığında Diyet tüm hesaplardan gizlenir. Yeniden açtığında kayıtlı planlar ve günlükler geri gelir.</span></span></label>
     <label class="chk" style="margin-top:14px;align-items:flex-start"><input type="checkbox" name="showAccessLog" ${S_.showAccessLog?'checked':''} style="margin-top:2px"><span>Kullanıcılar, verilerine baktığımı kendi ekranlarında görsün <span class="mut small">(kapalıyken yalnızca şifre sıfırlama, veri silme gibi hesabı etkileyen işlemler görünür)</span></span></label>
     <p class="small mut" style="margin:10px 0 0">Kaydı herkese açmak için şifreni gir (diğer değişikliklerde boş bırakabilirsin).</p>${admPwField('apw5').replace(' required','')}
     <button class="btn full" style="margin-top:12px">Kaydet</button></form></div>
@@ -3081,27 +2995,20 @@ function sysPanel(){
 async function loadSys(force){
   if(V.sys.busy)return;
   if(!force&&V.sys.data&&Date.now()-V.sys.data.at<20000)return;
-  const paint=()=>{
-    const status=V.tab==='diet'&&!V.sys.open&&document.querySelector('.sysdot');
-    if(status)status.outerHTML=sysDot();
-    else render();
-  };
-  V.sys.busy=true;V.sys.err='';paint();
+  V.sys.busy=true;V.sys.err='';render();
   try{V.sys.data=await api('/status')}catch(e){V.sys.err=errMsg(e)}
-  V.sys.busy=false;paint();
+  V.sys.busy=false;render();
 }
 function render(){
   const app=document.getElementById('app');
   if(!AUTH.cur||AUTH.cur.mustChange){document.body.classList.remove('chatmode');app.innerHTML=viewAuth();return}
-  const views={today:viewToday,supp:viewSupp,chat:viewChat,hist:viewHistory,stats:viewStats,settings:viewSettings,diet:()=>dietView(V.diet,esc)};
+  const views={today:viewToday,supp:viewSupp,chat:viewChat,hist:viewHistory,stats:viewStats,settings:viewSettings};
   // sohbet yöneticiden kapatıldıysa sekme hiç görünmez (yönetici dahil), açıkken o anda sohbet açıksa Bugün'e dön
   const chatOn=!(AUTH.config&&AUTH.config.chat===false);
   if(!chatOn&&V.tab==='chat'){V.tab='today';V.chat.open=false}
-  const dietOn=AUTH.config.diet!==false;
-  if(!dietOn&&V.tab==='diet'){V.tab='today';V.diet=dietDefault()}
-  const icons={diet:'<path d="M12 22V12M12 16C6 16 3 12 3 6c6 0 9 3 9 8M12 12c0-6 3-9 9-9 0 6-3 9-9 9"/>',today:'<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="3"/>',supp:'<path d="M8 4a4 4 0 0 1 6 0l6 6a4 4 0 0 1-6 6l-6-6a4 4 0 0 1 0-6Z"/><path d="m11 7 6 6"/>',chat:'<path d="M4 5h16v11H9l-5 4z"/>',hist:'<rect x="4" y="6" width="16" height="14" rx="2"/><path d="M8 3v6m8-6v6M4 10h16"/>',stats:'<path d="M4 20V4m0 16h16M7 16l4-5 3 2 5-7"/>',settings:'<circle cx="12" cy="12" r="3"/><path d="M12 3v2m0 14v2M3 12h2m14 0h2M5.6 5.6 7 7m10 10 1.4 1.4m0-12.8L17 7M7 17l-1.4 1.4"/><circle cx="12" cy="12" r="7"/>'};
+  const icons={today:'<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="3"/>',supp:'<path d="M8 4a4 4 0 0 1 6 0l6 6a4 4 0 0 1-6 6l-6-6a4 4 0 0 1 0-6Z"/><path d="m11 7 6 6"/>',chat:'<path d="M4 5h16v11H9l-5 4z"/>',hist:'<rect x="4" y="6" width="16" height="14" rx="2"/><path d="M8 3v6m8-6v6M4 10h16"/>',stats:'<path d="M4 20V4m0 16h16M7 16l4-5 3 2 5-7"/>',settings:'<circle cx="12" cy="12" r="3"/><path d="M12 3v2m0 14v2M3 12h2m14 0h2M5.6 5.6 7 7m10 10 1.4 1.4m0-12.8L17 7M7 17l-1.4 1.4"/><circle cx="12" cy="12" r="7"/>'};
   const icon=k=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[k]}</svg>`;
-  const tabs=[['today',icon('today'),'Bugün'],['supp',icon('supp'),'Takviye'],...(chatOn?[['chat',icon('chat'),'Sohbet']]:[]),['hist',icon('hist'),'Geçmiş'],['stats',icon('stats'),'Analiz'],...(dietOn?[['diet',icon('diet'),'Diyet']]:[]),['settings',icon('settings'),'Ayarlar']];
+  const tabs=[['today',icon('today'),'Bugün'],['supp',icon('supp'),'Takviye'],...(chatOn?[['chat',icon('chat'),'Sohbet']]:[]),['hist',icon('hist'),'Geçmiş'],['stats',icon('stats'),'Analiz'],['settings',icon('settings'),'Ayarlar']];
   app.innerHTML=`<div class="svw"><span class="small mut">👤 ${esc(S.profile.name||AUTH.cur.username)}</span><div class="row" style="gap:8px;margin:0"><div class="sv" id="sv">${statusHtml()}</div>${sysDot()}</div></div>`+(V.sys.open?sysPanel():'')+(views[V.tab]||viewToday)()+`<nav class="tabs" aria-label="Sekmeler"><div><i class="tpill" aria-hidden="true"></i>${tabs.map(([k,i,t])=>`<button data-a="tab" data-t="${k}" class="${V.tab===k?'on':''}" ${V.tab===k?'aria-current="page"':''}><span>${i}</span>${t}</button>`).join('')}</div></nav>`;
   document.body.classList.toggle('chatmode',V.tab==='chat');
   if(V.tab==='chat'&&V.chat.msgs.length&&!V.chat.loadingMsgs)chatScroll();
@@ -3148,56 +3055,7 @@ function toPreviewSupp(i){
 }
 
 const A={
-  dietreload(){return dietRefresh()},
-  dietnew(){
-    const state=V.diet,s=state.snapshot;
-    if(!s)return;
-    state.error='';state.step=0;state.preview=null;
-    state.draft=s.plan?{...s.plan.inputs,weight:s.currentWeight,screen:''}:
-      {strategy:'balanced',cycle:true,...s.defaults};
-    render();
-  },
-  dietback(){
-    const state=V.diet,form=document.querySelector('[data-f="dietwizard"]');
-    if(form instanceof HTMLFormElement)dietRead(new FormData(form));
-    state.step=Math.max(0,state.step-1);state.error='';render();
-  },
-  dietcancel(){V.diet.step=null;V.diet.error='';render()},
-  dietstart(){
-    const state=V.diet;
-    if(!state.preview)return;
-    return dietMutate('start',{inputs:state.draft});
-  },
-  diettoggle(){
-    const paused=V.diet.snapshot?.plan?.status==='paused';
-    if(paused&&!confirm('Sağlık taramasındaki koşullar hâlâ senin için geçerli değilse planı sürdür.'))return;
-    return dietMutate('change',{action:paused?'resume':'pause',screen:paused?'clear':undefined});
-  },
-  dietadjust(ds){
-    if(!confirm('Yeni Akıllı Diyet kalori hedefini uygula? Önceki hedef geçmişe taşınır.'))return;
-    return dietMutate('change',{action:'adjust',kcal:Number(ds.kcal)});
-  },
-  dietcopy(){return dietMutate('checkin',{date:V.diet.snapshot.checkDate,source:'tracker'})},
-  dietfoodpick(ds){
-    const state=V.diet,profile=state.foodResults?.find(item=>item.id===ds.id);
-    if(!profile||state.loading||state.busy)return;
-    state.foodDraft={...profile,foodId:profile.id,grams:'',meal:''};state.error='';render();
-  },
-  dietfoodedit(ds){
-    const state=V.diet,entry=state.snapshot.currentDay.entries.find(item=>item.id===ds.id);
-    if(!entry||state.loading||state.busy)return;
-    state.foodDraft={...entry,entryId:entry.id,grams:entry.g};state.error='';render();
-  },
-  dietfoodremove(ds){
-    const state=V.diet;
-    if(state.busy||state.loading||!confirm('Bu besin kaydını silmek istiyor musun?'))return;
-    return dietMutate('food',{action:'remove',date:state.snapshot.checkDate,entryId:ds.id});
-  },
-  dietfoodcancel(){V.diet.foodDraft=null;V.diet.error='';render()},
-  diethistory(ds){V.diet.historyId=ds.id;return dietRefresh()},
-  dietclosehistory(){V.diet.historyId=null;return dietRefresh()},
-  dietpage(ds){V.diet.historyId=null;V.diet.offset=Math.max(0,V.diet.offset+Number(ds.dir)*20);return dietRefresh()},
-  tab(ds){V.workoutMode=false;V.tab=ds.t;if(ds.st)V.st=ds.st;V.undo=null;if(ds.t!=='chat')V.chat.open=false;if(ds.t==='chat'&&!V.chat.booted)chatBoot();if(ds.t==='diet')dietRefresh();window.scrollTo(0,0);render()},
+  tab(ds){V.workoutMode=false;V.tab=ds.t;if(ds.st)V.st=ds.st;V.undo=null;if(ds.t!=='chat')V.chat.open=false;if(ds.t==='chat'&&!V.chat.booted)chatBoot();window.scrollTo(0,0);render()},
   day(ds){const n=addDays(V.date,+ds.n);if(n>TODAY)return;V.date=n;V.workoutIndex=0;V.preview=null;V.err='';V.edit=null;V.undo=null;render()},
   open(ds){V.date=ds.d;V.tab='today';V.preview=null;V.edit=null;V.undo=null;window.scrollTo(0,0);render()},
   hmore(){V.hmore=true;render()},
@@ -3253,7 +3111,7 @@ const A={
     V.busy=true;V.err='';V.busyMsg='Hesaplanıyor…';render();
     try{
       if(txt&&!labelImgs.length){
-        const local=await lookupMealText(txt,true);
+        const local=await lookupMealText(txt);
         if(local.issues?.length){
           resolved.push(...local.items.map(toPreviewFood));
           txt=local.remaining.map(item=>item.text).join(', ');
@@ -3314,7 +3172,9 @@ const A={
               const result=await api('/lookup',{method:'POST',body:{items:queries}});
               items=items.map((item,ix)=>{
                 const match=result.results.find(x=>x.ix===ix);
-                return withRef({...item,referenceUnavailable:match?.why==='unavailable'},match);
+                const original=inputFor(item);
+                const exactInput=original?.g&&foodNameKey(original.name)===foodNameKey(item.name);
+                return withRef({...item,referenceUnavailable:match?.why==='unavailable'},match,exactInput);
               });
             }
           }catch(e){
@@ -3383,7 +3243,7 @@ const A={
     try{
       const r=await api('/barcode/'+code);
       V.preview=[barcodeItem(r.product)];V.pnotes=[];V.bc.open=false;V.bc.code='';
-    }catch(e){V.bc.err=e?.code==='not_found'?'Barkod Open Food Facts’te bulunamadı. Ürün adını ve miktarını yaz veya etiket fotoğrafı ekle.':errMsg(e)}
+    }catch(e){V.bc.err=e?.code==='not_found'?'Barkod USDA’da bulunamadı. Ürün adını ve miktarını yaz veya etiket fotoğrafı ekle.':errMsg(e)}
     V.bc.busy=false;render();
     // önizleme kartı ekranın altında kalabiliyor (telefon): bulunan ürünü görünür alana getir
     if(V.preview&&V.preview.length&&!V.bc.err)setTimeout(()=>{const pv=document.querySelector('.pv');if(pv)pv.scrollIntoView({block:'center'})},60);
@@ -3621,7 +3481,7 @@ const A={
   fspick(ds){
     const r=V.fs.res&&V.fs.res[+ds.ix];if(!r)return;
     const item=toPreviewFood({name:(r.brand?r.brand+' ':'')+r.name,qty:r.servingG?`1 porsiyon (${r0(r.servingG)} g)`:'100 g',g:r.servingG||100,
-      conf:'orta',profile:r.profile,note:r.src==='off'?'Open Food Facts topluluk verisi. Değerleri paketteki etiketle karşılaştır.':'İlk porsiyon 100 g olarak gösteriliyor. Yediğin miktarı gir.'});
+      profile:r.profile,note:r.servingG?'':'İlk porsiyon 100 g olarak gösteriliyor. Yediğin miktarı gir.'});
     V.preview=[...(V.preview||[]),item];V.pnotes=V.pnotes||[];render();
     setTimeout(()=>{const l=document.querySelectorAll('.pv'),pv=l[l.length-1];if(pv)pv.scrollIntoView({block:'center'})},60);
   },
@@ -3944,34 +3804,11 @@ document.addEventListener('change',e=>{
   else if(k==='import'&&t.files&&t.files[0]){importFile(t.files[0]);t.value=''}
   else if(k==='fimg'||k==='simg'){const files=Array.from(t.files||[]),kd=(t.dataset&&t.dataset.kind)||'label';t.value='';addImgs(k==='fimg'?'fimgs':'simgs',files,kd)}
   else if(k==='chatimg'){const files=Array.from(t.files||[]);t.value='';chatAddImgs(files)}
-  else if(k==='dietcheckdate'&&t instanceof HTMLInputElement&&t.value&&t.validity.valid){
-    V.diet.checkDraft=null;
-    V.diet.foodDraft=null;
-    dietRefresh(t.value);
-  }
   else if(k==='pphoto'&&t.files&&t.files[0]){const f=t.files[0],pose=t.dataset.pose;t.value='';A.photoadd(f,pose)}
   else if(k==='bcfile'){const f=(t.files||[])[0];t.value='';if(f)A.bcfromfile(f)}
   else if(k==='saddf'&&t.value){const id=t.dataset.id;(V.sf[id]=V.sf[id]||[]).push(t.value);render()}
 });
 document.addEventListener('input',e=>{
-  const field=e.target;
-  if(field instanceof HTMLInputElement||field instanceof HTMLSelectElement){
-    const form=field.form;
-    if(form?.dataset.f==='dietwizard'){
-      if(field.name==='training'){
-        const options=form.querySelector('[data-diet-training]');
-        if(options instanceof HTMLFieldSetElement)options.hidden=options.disabled=field.value==='0';
-      }
-      dietRead(new FormData(form));
-    }
-    if(form?.dataset.f==='dietcheck')V.diet.checkDraft=dietCheckFields(new FormData(form));
-    if(form?.dataset.f==='dietsearch')V.diet.foodQuery=field.value;
-    if(form?.dataset.f==='dietfood'&&V.diet.foodDraft){
-      Object.assign(V.diet.foodDraft,Object.fromEntries(new FormData(form)));
-      const preview=form.querySelector('[data-diet-food-preview]');
-      if(preview)preview.textContent=dietFoodPreview(V.diet.foodDraft);
-    }
-  }
   const t=e.target,k=t.dataset&&t.dataset.i;if(!k)return;const ds=t.dataset;
   if(k==='food')V.food=t.value;
   else if(k==='chat'){V.chat.draft=t.value;t.style.height='auto';t.style.height=Math.min(120,Math.max(46,t.scrollHeight))+'px'}

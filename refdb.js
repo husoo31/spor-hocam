@@ -1,4 +1,4 @@
-// Referans besin veritabanları: USDA FoodData Central (genel besinler) ve Open Food Facts (paketli ürünler).
+// USDA FoodData Central besin araması ve birim dönüşümleri.
 // Bu modül veri çeker, birimleri dönüştürür ve metne göre referans adayı sıralar.
 
 import { nutrientAmount } from './public/nutrition.js';
@@ -101,28 +101,6 @@ export function mapUsdaNutrients(list) {
   return { per100, kcalDerived, partial };
 }
 
-/* ------------------------------------------------------------------ Open Food Facts eşleme */
-const OFF_FIELDS = {
-  protein: 'proteins', carbs: 'carbohydrates', fat: 'fat', sat: 'saturated-fat', mono: 'monounsaturated-fat', poly: 'polyunsaturated-fat',
-  omega3: 'omega-3-fat', omega6: 'omega-6-fat', sugar: 'sugars', fiber: 'fiber', chol: 'cholesterol', sodium: 'sodium', potassium: 'potassium', calcium: 'calcium',
-  phosphorus: 'phosphorus', iron: 'iron', magnesium: 'magnesium', zinc: 'zinc', copper: 'copper', manganese: 'manganese', selenium: 'selenium',
-  iodine: 'iodine', chloride: 'chloride', fluoride: 'fluoride', chromium: 'chromium', molybdenum: 'molybdenum', vitC: 'vitamin-c', vitD: 'vitamin-d', vitE: 'vitamin-e', vitK: 'vitamin-k',
-  b1: 'vitamin-b1', b2: 'vitamin-b2', b3: 'vitamin-pp', b5: 'pantothenic-acid', b6: 'vitamin-b6', b7: 'biotin', b12: 'vitamin-b12', choline: 'choline',
-}; // vitamin A bilinçli olarak yok: Open Food Facts'te birimi (IU/RAE) karışık
-export function mapOffNutriments(nu) {
-  const per100 = {};
-  const num = k => nutrientAmount(nu?.[k]) ?? null;
-  let kcal = num('energy-kcal_100g');
-  if (kcal === null) { const kj = num('energy-kj_100g') ?? num('energy_100g'); if (kj !== null) kcal = kj / 4.184; }
-  if (kcal !== null) per100.kcal = kcal;
-  for (const [key, f] of Object.entries(OFF_FIELDS)) {
-    const g = num(f + '_100g');
-    if (g === null) continue;
-    per100[key] = convert(g, 'G', key);   // Open Food Facts bütün *_100g değerlerini gram olarak verir
-  }
-  if (per100.sodium === undefined) { const salt = num('salt_100g'); if (salt !== null) per100.sodium = convert(salt / 2.5, 'G', 'sodium'); }
-  return per100;
-}
 export function plausibleMacros(p) {
   const m = ['protein', 'carbs', 'fat'];
   if (m.some(k => p[k] !== undefined && p[k] > 100)) return false;
@@ -135,22 +113,11 @@ const hasCore = p => ['kcal', 'protein', 'carbs', 'fat'].filter(k => p[k] !== un
 /* ------------------------------------------------------------------ istemciler */
 export function createRefDb({ env, cache }) {
   const USDA_BASE = (env.USDA_BASE || 'https://api.nal.usda.gov/fdc/v1').replace(/\/$/, '');
-  const OFF_BASE = (env.OFF_BASE || 'https://world.openfoodfacts.org').replace(/\/$/, '');
-  const OFF_SEARCH_BASE = (env.OFF_SEARCH_BASE || 'https://search.openfoodfacts.org').replace(/\/$/, '');
-  const UA = `SporHocam/1.0 (${env.OFF_CONTACT || 'kisisel-kullanim'})`;
   const usdaKey = () => env.USDA_API_KEY || '';
-
-  // Open Food Facts nezaket sınırı: arama dakikada ≤10, barkod okuma dakikada ≤100
-  const gates = { search: { next: 0, gap: Number(env.OFF_SEARCH_GAP_MS) || 6500 }, product: { next: 0, gap: Number(env.OFF_PRODUCT_GAP_MS) || 700 } };
-  async function gate(kind) {
-    const g = gates[kind], now = Date.now(), at = Math.max(now, g.next);
-    g.next = at + g.gap;
-    if (at > now) await new Promise(r => setTimeout(r, at - now));
-  }
-  async function getJson(url, headers, timeout = 8000) {
-    const r = await fetch(url, { headers, signal: AbortSignal.timeout(timeout) });
-    if (!r.ok) throw Object.assign(new Error('HTTP ' + r.status), {status:r.status});
-    return r.json();
+  async function getJson(url) {
+    const response = await fetch(url, {headers:{Accept:'application/json'}, signal:AbortSignal.timeout(8000)});
+    if (!response.ok) throw new Error(`USDA HTTP ${response.status}`);
+    return response.json();
   }
   const cached = async (key, ttl, fn) => {
     const hit = cache.get(key, ttl);
@@ -160,73 +127,38 @@ export function createRefDb({ env, cache }) {
     return v;
   };
 
-  async function usdaCandidates(query) {
+  async function usdaCandidates(query, {branded = false} = {}) {
     if (!usdaKey()) return [];
     const q = String(query).trim().toLowerCase().slice(0, 120);
     if (!q) return [];
-    return cached('usda:v2:' + q, MONTH, async () => {
+    const dataType = branded ? 'Branded' : 'Foundation,SR Legacy';
+    return cached(`usda:v3:${dataType}:${q}`, MONTH, async () => {
       const run = async strict => {
-        const url = `${USDA_BASE}/foods/search?api_key=${encodeURIComponent(usdaKey())}&query=${encodeURIComponent(q)}&dataType=Foundation,SR%20Legacy&pageSize=12${strict ? '&requireAllWords=true' : ''}`;
-        const j = await getJson(url, { Accept: 'application/json' });
-        return (j.foods || []).map(f => {
-          const { per100, kcalDerived, partial } = mapUsdaNutrients(f.foodNutrients);
-          return { source: 'usda', id: String(f.fdcId), name: String(f.description || ''), type: f.dataType, per100, kcalDerived, partial };
-        }).filter(c => hasCore(c.per100) >= 3 && plausibleMacros(c.per100));
+        const params = new URLSearchParams({api_key:usdaKey(),query:q,dataType,pageSize:'20'});
+        if (strict) params.set('requireAllWords','true');
+        const j = await getJson(`${USDA_BASE}/foods/search?${params}`);
+        return (j.foods || []).map(food => {
+          const {per100,kcalDerived,partial} = mapUsdaNutrients(food.foodNutrients);
+          const servingG = /^g$/i.test(food.servingSizeUnit) ? Number(food.servingSize) : null;
+          return {source:'usda',id:String(food.fdcId),name:String(food.description || ''),type:food.dataType,
+            brand:food.brandName || food.brandOwner || '',barcode:String(food.gtinUpc || ''),servingG,
+            published:food.publishedDate || '',per100,kcalDerived,partial};
+        }).filter(candidate => candidate.name && hasCore(candidate.per100) >= 3 && plausibleMacros(candidate.per100));
       };
-      let out = await run(true);
-      if (!out.length) out = await run(false);
-      return out;
+      const matches = await run(true);
+      return matches.length || branded ? matches : run(false);
     });
   }
 
-  function offProduct(p) {
-    const per100 = mapOffNutriments(p.nutriments || {});
-    let servingG = Number(p.serving_quantity);
-    if (!(servingG > 0)) { const m = String(p.serving_size || '').match(/([\d.,]+)\s*(g|ml)\b/i); servingG = m ? parseFloat(m[1].replace(',', '.')) : 0; }
-    const names = [...new Set([p.product_name_tr, p.product_name, p.product_name_en, p.generic_name]
-      .flatMap(name => typeof name === 'string' && name.trim() ? [name.trim()] : []))];
-    const brand = (Array.isArray(p.brands) ? p.brands[0]?.replace(/^[a-z]{2}:/i, '') : String(p.brands || '').split(',')[0]) || '';
-    return {
-      source: 'off', id: String(p.code || ''), name: names[0] || '', names,
-      brand: brand.trim(), quantity: String(p.quantity || ''), servingG: servingG > 0 ? servingG : null, per100,
-    };
+  async function usdaBarcode(code) {
+    if (!/^\d{8,14}$/.test(code)) return null;
+    const normalize = value => value.padStart(14,'0');
+    const matches = candidates => candidates.filter(food => /^\d{8,14}$/.test(food.barcode) &&
+      normalize(food.barcode) === normalize(code) && hasCore(food.per100) === 4);
+    let found = matches(await usdaCandidates(code,{branded:true}));
+    const alternate = code.length === 12 ? '0'+code : /^0\d{12}$/.test(code) ? code.slice(1) : null;
+    if (!found.length && alternate) found = matches(await usdaCandidates(alternate,{branded:true}));
+    return found.sort((a,b)=>b.published.localeCompare(a.published) || +b.id - +a.id)[0] || null;
   }
-  const OFF_FIELDLIST = 'code,product_name,product_name_tr,generic_name,brands,quantity,serving_size,serving_quantity,nutriments';
-  async function offBarcode(code) {
-    const c = String(code).replace(/\D/g, '');
-    if (c.length < 8 || c.length > 14) return null;
-    let prod = await offBarcodeExact(c);
-    // UPC-A (12 hane) Open Food Facts'te çoğunlukla başına 0 eklenmiş EAN-13 olarak durur ve tersi
-    if (!prod && c.length === 12) prod = await offBarcodeExact('0' + c);
-    if (!prod && c.length === 13 && c[0] === '0') prod = await offBarcodeExact(c.slice(1));
-    return prod;
-  }
-  async function offBarcodeExact(c) {
-    const hit = cache.get('off:v2:bc:' + c, 30 * MONTH);
-    if (hit !== undefined) return hit;
-    await gate('product');
-    let j;
-    try { j = await getJson(`${OFF_BASE}/api/v2/product/${c}.json?fields=${OFF_FIELDLIST}`, { 'User-Agent': UA, Accept: 'application/json' }); }
-    catch (e) {
-      if (e.status === 404) { cache.put('off:v2:bc:' + c, null); return null; }
-      throw e;
-    }
-    if (!j || j.status === 0 || !j.product) { cache.put('off:v2:bc:' + c, null); return null; }
-    const prod = offProduct({ ...j.product, code: j.product.code || c });
-    cache.put('off:v2:bc:' + c, prod);
-    return prod;
-  }
-  async function offCandidates(query) {
-    const q = String(query).trim().toLocaleLowerCase('tr').slice(0, 100);
-    if (!q) return [];
-    return cached('off:search:v1:' + q, MONTH, async () => {
-      await gate('search');
-      const params = new URLSearchParams({q, page_size:'12'});
-      const result = await getJson(`${OFF_SEARCH_BASE}/search?${params}`, { 'User-Agent': UA, Accept: 'application/json' }, 12000);
-      if (!Array.isArray(result.hits) || result.timed_out) throw new Error('Open Food Facts ürün araması tamamlanamadı.');
-      return result.hits.filter(p => !p.obsolete).map(offProduct)
-        .filter(c => c.name && hasCore(c.per100) >= 3 && plausibleMacros(c.per100));
-    });
-  }
-  return { usdaCandidates, offBarcode, offCandidates, usdaEnabled: () => !!usdaKey() };
+  return {usdaCandidates,usdaBarcode,usdaEnabled:() => !!usdaKey()};
 }

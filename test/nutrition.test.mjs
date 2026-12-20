@@ -10,7 +10,7 @@ import { createLocalFoods } from '../localfoods.js';
 import { createFoodProfiles } from '../foodprofiles.js';
 import { MACROS, calorieBalance, carbsForEnergy, energyCheck, nutritionCoverage, portionNutrition, roundNutrition, sumNutrition, supplementNutrition, usesSeparateActivity } from '../public/nutrition.js';
 import { intakeReferences, intakeUpperLimits } from '../public/nutrition-reference.js';
-import { mapOffNutriments, mapUsdaNutrients } from '../refdb.js';
+import { mapUsdaNutrients } from '../refdb.js';
 
 const root = new URL('../', import.meta.url);
 const lookup = createLocalFoods({file:new URL('../localdata/foods.json', import.meta.url).pathname});
@@ -43,7 +43,7 @@ test('günlük toplamda doz ve ondalık hassasiyeti korunur',()=>{
 test('gramaj, hazırlama şekli, yağ oranı, marka ve enerji doğrulaması', () => {
   const read = text => lookup.estimate(text, {strict:true});
   const records = read('100 g çiğ basmati pirinç, 200 g pişmiş az yağlı kıyma').items;
-  assert.deepEqual(records.map(r=>macros(portionNutrition(r.per100,r.g))), [[351,8.1,83.7,.5],[460,56.9,0,24.08]]);
+  assert.deepEqual(records.map(r=>macros(portionNutrition(r.per100,r.g))), [[356,8.89,75.56,1.11],[460,56.9,0,24.08]]);
   for (const record of records) {
     for (const grams of [100,200,400]) {
       const result=read(grams+' g '+record.name).items[0];
@@ -53,8 +53,9 @@ test('gramaj, hazırlama şekli, yağ oranı, marka ve enerji doğrulaması', ()
     }
   }
   const variants = ['çiğ %10 yağlı kıyma', 'pişmiş %5 yağlı kıyma', 'pişmiş %10 yağlı kıyma', 'pişmiş orta yağlı kıyma', 'pişmiş yağlı kıyma',
-    'çiğ basmati pirinç', 'pişmiş basmati pirinç', 'çiğ esmer basmati pirinç', 'çiğ Tilda basmati pirinç'];
+    'çiğ basmati pirinç', 'pişmiş basmati pirinç', 'çiğ esmer basmati pirinç'];
   assert.equal(new Set(variants.map(name=>lookup.resolveName(name).id)).size, variants.length);
+  assert.equal(lookup.resolveName('çiğ Tilda basmati pirinç').id,records[0].profile.id);
   assert.deepEqual(variants.slice(0,5).map(name=>lookup.resolveName(name).per100.fat), [10,7.58,12.04,15.3,17.36]);
   assert.deepEqual(read('100,25 g çiğ basmati pirinç; 400g pişmiş %10 yağlı dana kıyma').items.map(x=>x.g),[100.25,400]);
   assert.equal(read('100 g Marka A çiğ basmati pirinç, 100 g basmati pirinç, 200 g pişmiş %12 yağlı kıyma').items.length,0);
@@ -69,19 +70,19 @@ test('gramaj, hazırlama şekli, yağ oranı, marka ve enerji doğrulaması', ()
   assert.equal(portionNutrition({iron:.00123},17.5).iron,.00123*.175);
 });
 
-test('barkod aynı kimliği kullanır, farklı ürün karışmaz ve kaynağın yeni verisi eski kimliği değiştirmez', () => {
+test('USDA aynı kimliği kullanır ve eski kaynak kayıtları okunabilir', () => {
   const db=new DatabaseSync(':memory:');
   try {
     const profiles=createFoodProfiles(db,lookup);
-    const product={id:'036000291452',brand:'Marka A',name:'Aynı ad',per100:{kcal:120,protein:4,carbs:17,fat:4}};
-    const first=profiles.barcodeProfile(product);
-    assert.equal(first.id,profiles.barcodeProfile({...product,id:'0036000291452',per100:{...product.per100,kcal:125}}).id);
+    const product={id:'123456',source:'usda',name:'Aynı ad',per100:{kcal:120,protein:4,carbs:17,fat:4}};
+    const first=profiles.reference(product);
+    assert.equal(first.id,profiles.reference({...product,per100:{...product.per100,kcal:125}}).id);
     assert.equal(profiles.get(first.id).per100.kcal,120);
-    const other=profiles.barcodeProfile({...product,id:'036000291453',brand:'Marka B'});
-    assert.notEqual(other.id,first.id);
-    assert.equal(profiles.barcodeProfile({...product,id:'036000291454',per100:{kcal:500,protein:1,carbs:1,fat:1}}),null);
-    assert.equal(profiles.barcodeProfile({...product,id:'036000291455',per100:{kcal:120,protein:4,fat:4}}),null);
-    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM food_profiles').get().n,2);
+    assert.notEqual(profiles.reference({...product,id:'123457'}).id,first.id);
+    assert.equal(profiles.reference({...product,source:'off'}),null);
+    assert.equal(profiles.reference({...product,id:'123458',per100:{kcal:500,protein:1,carbs:75,fat:40}}),null);
+    const historical=profiles.remember({id:'off:00036000291452',source:'Open Food Facts',name:'Eski ürün',per100:product.per100});
+    assert.deepEqual(profiles.get(historical.id),historical);
   } finally {db.close()}
 });
 
@@ -133,20 +134,20 @@ test('öğündeki çiğ basmati, pişmiş tavuk ve tuz kayıtları kaynakla hesa
   const {items,remaining,issues}=read(input);
   assert.deepEqual([...remaining,...issues],[]);
   const [oil,rice,chicken,white,salt]=foodRows(items);
-  assert.deepEqual([oil,rice,chicken,white,salt].map(row=>roundNutrition(row.kcal,2)),[132.6,702,990,46.8,0]);
+  assert.deepEqual([oil,rice,chicken,white,salt].map(row=>roundNutrition(row.kcal,2)),[132.6,712,990,46.8,0]);
   assert.equal(roundNutrition(salt.sodium,2),775.16);
   const inline=read(input.replaceAll(',',''));
   assert.deepEqual([...inline.remaining,...inline.issues],[]);
   assert.deepEqual(inline.items.map(item=>[item.g,item.profile.id]),items.map(item=>[item.g,item.profile.id]));
-  const withParts=read('100 g haşlanmış yumurta (40 g sarı + 60 g beyaz) 200 g çiğ basmati pirinç');
+  const withParts=read('100 g çiğ yumurta (40 g sarı + 60 g beyaz) 200 g çiğ basmati pirinç');
   assert.deepEqual([...withParts.remaining,...withParts.issues],[]);
   assert.deepEqual(withParts.items.map(item=>item.g),[40,60,200]);
   assert.equal(read('200 g beyaz basmati pirinci, çiğ').items[0].profile.id,items[1].profile.id);
   for(const [text,id,kcal] of [
-    ['200 g çiğ basmati','cofid:11-857:2021',702],
-    ['200 g basmati (çiğ)','cofid:11-857:2021',702],
-    ['200 g pişmiş basmati','cofid:11-858:2021',234],
-    ['200 g esmer basmati (çiğ)','cofid:11-866:2021',710],
+    ['200 g çiğ basmati','usda:450905:fdc-v2',712],
+    ['200 g basmati (çiğ)','usda:450905:fdc-v2',712],
+    ['200 g pişmiş basmati','usda:586595:fdc-v2',296],
+    ['200 g esmer basmati (çiğ)','usda:407158:fdc-v2',720],
     ['200 g çiğ pirinç','usda:168877:sr2018-v2',730],
   ]){
     const item=read(text).items[0];
@@ -157,6 +158,32 @@ test('öğündeki çiğ basmati, pişmiş tavuk ve tuz kayıtları kaynakla hesa
   assert.match(items[2].note,/derisiz fırın tavuk göğsü referansı/);
   assert.match(read('tuz').issues[0],/gramajı veya ölçüyü/);
   for(const name of ['200 g basmati pirinci','11 g tandır lavaş','100 g lor peyniri'])assert.equal(read(name).items.length,0,name);
+});
+
+test('USDA basmati hesapları markasız çiğ, pişmiş ve esmer çeşitleri ayırır',()=>{
+  const current = text => lookup.estimate(text,{strict:true});
+  for(const [input,id,kcal] of [
+    ['Basmati pirinç (çiğ) 200 gram','usda:450905:fdc-v2',712],
+    ['200 g kuru basmati pirinç','usda:450905:fdc-v2',712],
+    ['200 g pişmiş basmati pirinç','usda:586595:fdc-v2',296],
+    ['200 g çiğ esmer basmati pirinç','usda:407158:fdc-v2',720],
+  ]){
+    const {items:[item],remaining,issues}=current(input);
+    assert.deepEqual([...remaining,...issues],[]);
+    assert.equal(item.profile.id,id,input);
+    assert.equal(item.g,200);
+    assert.equal(item.conf,'yüksek');
+    assert.equal(roundNutrition(portionNutrition(item.per100,item.g).kcal,2),kcal,input);
+    assert.equal(energyCheck(item.per100).flagged,false);
+  }
+  for(const g of [100,200,400]){
+    const {items:[item]}=current(`${g} g beyaz basmati pirinci (çiğ)`);
+    assert.deepEqual(macros(portionNutrition(item.per100,g)),[356,8.89,75.56,1.11].map(value=>value*(g/100)));
+    assert.match(item.note,/Tilda.*Marka ve ürün/);
+  }
+  const uncertain=current('200 g basmati pirinci, 200 g Marka A çiğ basmati pirinç, 200 g pişmiş esmer basmati');
+  assert.equal(uncertain.items.length,0);
+  assert.equal(uncertain.remaining.length,3);
 });
 
 test('kaymaksız yoğurt referansı otomatik bulunur ve yağ oranı belirtilen çeşitler ayrılır',()=>{
@@ -221,13 +248,12 @@ test('adetli ve gramajlı besinler ayırıcı olmadan tek öğünde hesaplanır'
   assert.match(partial.issues[0],/180–200 g yumurta/);
 });
 
-test('USDA ve CoFID porsiyonları, birleşik öğünler ve ölçüler', () => {
+test('USDA porsiyonları, birleşik öğünler ve ölçüler', () => {
   const cases = [
     ['3 yumurta beyazı',[99],[51.48,10.791,.7227,.1683,0,.0792,0,1.089]],
     ['3 yumurta sarısı',[51],[164.22,8.0886,1.8309,13.5354,553.35,1.3923,2.754,418.302]],
     ['3 sarı + 2 beyaz',[51,66],[198.54,15.2826,2.3127,13.6476,553.35,1.4451,2.754,419.028]],
-    ['3 tam yumurta + 2 beyaz',[150,66],[266.82,27.45,1.68,15.915,559.5,1.818,3.3,440.7]],
-    ['Haşlanmış yumurta (3 sarı + 2 beyaz)',[51,66],[217.92,17.097,null,16.626,599.25,3.2001,6.426,null]],
+    ['3 tam çiğ yumurta + 2 beyaz',[150,66],[248.82,26.034,1.5618,14.3772,558,2.6778,3,441.426]],
     ['180 g tam haşlanmış yumurta',[180],[279,22.644,2.016,19.098,671.4,2.142,3.96,528.84]],
     ['90 g yumurta akı',[90],[46.8,9.81,.657,.153,0,.072,0,.99]],
     ['535 g çiğ tavuk göğsü',[535],[642,120.375,0,14.017,390.55,1.9795,0,439.235]],
@@ -242,16 +268,15 @@ test('USDA ve CoFID porsiyonları, birleşik öğünler ve ölçüler', () => {
     const totals=nutritionCoverage(foodRows(items),compared);
     assert.deepEqual(compared.map(key=>totals[key].amount===null?null:roundNutrition(totals[key].amount,5)),expected,input);
   }
+  assert.deepEqual(read('3 tam yumurta + 2 beyaz').remaining.map(item=>item.name),['Haşlanmış yumurta akı']);
   const combined=read('Haşlanmış yumurta (3 sarı + 2 beyaz), 535 g çiğ tavuk göğsü ve 30 g zeytinyağı');
+  assert.equal(combined.items.length,2);
+  assert.deepEqual(combined.remaining.map(item=>item.name),['Haşlanmış yumurta sarısı','Haşlanmış yumurta akı']);
   const totals=nutritionCoverage(foodRows(combined.items));
-  assert.equal(roundNutrition(totals.kcal.amount,2),1125.12);
-  assert.equal(roundNutrition(totals.chol.amount,2),989.8);
-  assert.equal(totals.chol.partial,false);
+  assert.equal(roundNutrition(totals.kcal.amount,2),907.2);
+  assert.equal(roundNutrition(totals.chol.amount,2),390.55);
   assert.deepEqual(totals.chromium,{amount:null,partial:false,trace:false});
   assert.deepEqual(totals.molybdenum,{amount:null,partial:false,trace:false});
-  assert.equal(totals.choline.partial,true);
-  assert.deepEqual(totals.carbs,{amount:0,partial:true,trace:true});
-  assert.equal(roundNutrition(totals.omega6.amount,4),4.1893);
   const item=read('3 yumurta (180 g)').items[0];
   assert.equal(item.g,180);
   assert.match(item.note,/3 adet yerine.*180 g/);
@@ -259,9 +284,8 @@ test('USDA ve CoFID porsiyonları, birleşik öğünler ve ölçüler', () => {
   assert.ok(read('180–200 g yumurta').issues.length);
   assert.ok(read('180 g yumurta 200 g').issues.length);
   assert.ok(read('Haşlanmış yumurta (3 sarı + 2 beyaz) 180 g').issues.length);
-  assert.equal(read('100 g haşlanmış yumurta (40 g sarı + 60 g beyaz)').items.length,2);
-  assert.deepEqual(read('Haşlanmış yumurta (3 yumurta sarısı + 2 yumurta beyazı)').items.map(x=>x.g),[51,66]);
-  assert.deepEqual(read('Haslanmis yumurta (3 sari + 2 beyaz)').items.map(x=>x.profile.id),['cofid:12-942:2021','cofid:12-941:2021']);
+  assert.deepEqual(read('100 g haşlanmış yumurta (40 g sarı + 60 g beyaz)').remaining.map(x=>x.g),[40,60]);
+  assert.equal(read('Haşlanmış yumurta (3 yumurta sarısı + 2 yumurta beyazı)').remaining.length,2);
   assert.equal(read('1 dilim ekmek, 1 yemek kaşığı zeytinyağı, 1 porsiyon ızgara tavuk').items.map(item=>item.g).join(','),'28,13.5,150');
   assert.equal(read('1 paket çiğ patates').items.length,0);
   assert.ok(read('200 g pişmiş orta yağlı kıyma').items.length);
@@ -290,8 +314,6 @@ test('g, mg ve µg birimlerini normalleştirir ve bildirilmeyen değeri korur',(
   assert.deepEqual(Object.fromEntries(Object.entries(m.per100).map(([key,value])=>[key,roundNutrition(value,8)])),
     {chol:373,selenium:30.8,vitD:2.2,fluoride:.09,omega3:.25,omega6:3.9,ala:.17,la:3.7,addedNiacin:0});
   assert.deepEqual(m.partial,['omega6']);
-  const o=mapOffNutriments({'vitamin-d_100g':.000002,'salt_100g':.5,'cholesterol_100g':0,'vitamin-b9_100g':.0001});
-  assert.deepEqual(o,{vitD:2,sodium:200,chol:0});
   assert.deepEqual(portionNutrition({chol:0,iron:null,chromium:'',selenium:.125},40),{chol:0,selenium:.05});
 });
 
@@ -391,18 +413,29 @@ test('API, yedekli şema yükseltmesi, eski öğünler ve yeniden giriş', async
       await call('GET','/api/foods/profile?id='+encodeURIComponent(profile.id)+'&g=-100',undefined,400);
     }
     const products=(await call('GET','/api/foods/search?q=basmati')).items;
-    assert.deepEqual(products,[]);
+    assert.equal(products.length,3);
+    assert.ok(products.every(item=>item.profile.source==='USDA'));
+    const plainRice=(await call('GET','/api/foods/search?q='+encodeURIComponent('çiğ pirinç'))).items;
+    assert.equal(plainRice[0].profile.id,'usda:168877:sr2018-v2');
 
     const eggs=await call('POST','/api/offline-estimate',{text:'2 haşlanmış yumurta ve 1 yumurta akı',strict:true});
     assert.deepEqual(eggs.unmatched,[]);
     assert.deepEqual(eggs.items.map(x=>x.nutrition.chol),[373,0]);
     const cooked=await call('POST','/api/offline-estimate',{text:'Haşlanmış yumurta (3 sarı + 2 beyaz)',strict:true});
     assert.deepEqual(cooked.issues,[]);
-    assert.deepEqual(cooked.items.map(x=>[x.g,x.nutrition.chol]),[[51,599.25],[66,0]]);
+    assert.deepEqual(cooked.items,[]);
+    assert.equal(cooked.remaining.length,2);
     const current=await call('POST','/api/offline-estimate',{text:'200 g çiğ basmati pirinç, Haşlanmış yumurta (3 sarı + 2 beyaz), 90 g çiğ yumurta beyazı',strict:true,usdaOnly:true});
     assert.deepEqual(current.issues,[]);
-    assert.deepEqual(current.items.map(x=>x.profile.source),['USDA']);
-    assert.deepEqual(current.remaining.map(x=>x.text.replace(/\s+/g,' ')),['200 g çiğ basmati pirinç','3 haşlanmış yumurta sarısı','2 haşlanmış yumurta akı']);
+    assert.deepEqual(current.items.map(x=>x.profile.source),['USDA','USDA']);
+    assert.deepEqual(macros(current.items[0].nutrition),[712,17.78,151.12,2.22]);
+    assert.deepEqual(current.remaining.map(x=>x.text.replace(/\s+/g,' ')),['3 haşlanmış yumurta sarısı','2 haşlanmış yumurta akı']);
+    const newClient=await call('POST','/api/offline-estimate',{text:'Basmati pirinç (çiğ) 200 gram',strict:true,currentReferences:true});
+    assert.deepEqual(newClient.items[0].nutrition,current.items[0].nutrition);
+    const legacyRice=await call('GET','/api/foods/profile?id=cofid:11-857:2021&g=200');
+    assert.equal(legacyRice.nutrition.kcal,702);
+    const standardRice=await call('GET','/api/foods/profile?id='+newClient.items[0].profile.id+'&g=200');
+    assert.deepEqual(standardRice.nutrition,newClient.items[0].nutrition);
     const previous=await call('GET','/api/foods/profile?id=usda:173424:sr2018&g=100');
     assert.equal(previous.nutrition.omega3,undefined);
     assert.equal(eggs.items[0].nutrition.omega3,.043);
@@ -414,8 +447,8 @@ test('API, yedekli şema yükseltmesi, eski öğünler ve yeniden giriş', async
     let saved=(await docs())['m-2026-12'];
     const meals=saved.days[date].meals;
     assert.deepEqual(meals.map(macros),entries.map(x=>macros(x.nutrition)));
-    assert.deepEqual(macros(sumNutrition(meals.filter(m=>m.type==='Öğle'))),[811,65,83.7,24.58]);
-    assert.deepEqual(macros(sumNutrition(meals)),[1622,130,167.4,49.16]);
+    assert.deepEqual(macros(sumNutrition(meals.filter(m=>m.type==='Öğle'))).map(v=>roundNutrition(v,2)),[816,65.79,75.56,25.19]);
+    assert.deepEqual(macros(sumNutrition(meals)).map(v=>roundNutrition(v,2)),[1632,131.58,151.12,50.38]);
     assert.deepEqual(saved.days['2026-12-08'],legacy.days['2026-12-08']);
 
     meals[0].g=400;meals.splice(3,1);
@@ -426,7 +459,7 @@ test('API, yedekli şema yükseltmesi, eski öğünler ve yeniden giriş', async
     await call('POST','/api/login',{username,password});
     const persisted=await docs();
     assert.equal(persisted['m-2026-12'].days[date].meals.length,3);
-    assert.deepEqual(macros(persisted['m-2026-12'].days[date].meals[0]),[1404,32.4,334.8,2]);
+    assert.deepEqual(macros(persisted['m-2026-12'].days[date].meals[0]),[1424,35.56,302.24,4.44]);
     assert.deepEqual(persisted.core,core);
     assert.deepEqual(persisted.plan,plan);
     assert.deepEqual(persisted['m-2026-12'].days['2026-12-08'],legacy.days['2026-12-08']);

@@ -9,14 +9,12 @@ import { fileURLToPath } from 'node:url';
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sh-st-'));
 const MOCK = 18101, APP = 18100;
-const hits = { gem: 0, or: 0, usda: 0, off: 0 };
-let slowOff = false;
+const hits = { gem: 0, or: 0, usda: 0 };
 const mock = http.createServer((req, res) => {
   res.setHeader('Content-Type', 'application/json');
   if (req.url.startsWith('/gem/models')) { hits.gem++; return res.end('{"models":[]}'); }
   if (req.url.startsWith('/or/key')) { hits.or++; res.writeHead(401); return res.end('{}'); }       // OpenRouter anahtarı geçersiz
   if (req.url.startsWith('/usda/foods/search')) { hits.usda++; return res.end('{"foods":[]}'); }
-  if (req.url.startsWith('/api/v2/product/')) { hits.off++; if (slowOff) return setTimeout(() => res.end('{}'), 60); return res.end('{"status":1}'); }
   res.writeHead(404); res.end('{}');
 });
 await new Promise(r => mock.listen(MOCK, r));
@@ -24,7 +22,7 @@ const srv = spawn('node', ['--disable-warning=ExperimentalWarning', 'server.js']
   cwd: root, stdio: ['ignore', 'pipe', 'pipe'],
   env: { ...process.env, PORT: APP, DATA_DIR: dir, INVITE_CODE: 'k', GEMINI_API_KEY: 'g-secret-key', GEMINI_BASE: `http://127.0.0.1:${MOCK}/gem`,
     OPENROUTER_API_KEY: 'or-secret-key', OPENROUTER_BASE: `http://127.0.0.1:${MOCK}/or`, USDA_API_KEY: 'usda-secret-key', USDA_BASE: `http://127.0.0.1:${MOCK}/usda`,
-    OFF_BASE: `http://127.0.0.1:${MOCK}`, AI_CHAIN: 'gemini:x' },   // NVIDIA anahtarı bilerek yok
+    AI_CHAIN: 'gemini:x' },   // NVIDIA anahtarı bilerek yok
 });
 let log = ''; srv.stdout.on('data', d => log += d); srv.stderr.on('data', d => log += d);
 for (let i = 0; i < 100; i++) { try { if ((await fetch(`http://127.0.0.1:${APP}/api/health`)).ok) break; } catch (e) { /* bekle */ } await new Promise(r => setTimeout(r, 100)); }
@@ -44,7 +42,7 @@ try {
   ok((await call('POST', '/api/register', { username: 'sttest', password: 'Zx9!kLmQ2pRtV7', invite: 'k' })).s === 200, 'kayıt oluşturuldu');
   const r = await call('GET', '/api/status');
   const by = id => (r.j.items || []).find(i => i.id === id) || {};
-  ok(r.s === 200 && Array.isArray(r.j.items) && r.j.items.length === 8, 'sekiz sistem raporlandı (yedek ve yerel tablo dahil)');
+  ok(r.s === 200 && Array.isArray(r.j.items) && r.j.items.length === 7, 'yedi sistem raporlandı (yedek ve yerel tablo dahil)');
   ok(by('db').state === 'ok' && typeof by('db').ms === 'number', 'veritabanı: aktif, ms ölçüldü (' + by('db').ms + ' ms)');
   ok(by('backup').state === 'ok' || by('backup').state === 'down', 'yedek satırı raporlandı: ' + by('backup').state + ' — ' + by('backup').detail);
   ok(by('local').state === 'ok' && /besin/.test(by('local').detail), 'yerel besin tablosu: hazır (' + by('local').detail + ')');
@@ -52,7 +50,7 @@ try {
   ok(by('openrouter').state === 'down' && /401/.test(by('openrouter').detail), 'OpenRouter: geçersiz anahtar "çalışmıyor" (HTTP 401) olarak gösterildi');
   ok(by('nvidia').state === 'off' && by('nvidia').ms === null, 'NVIDIA: anahtar yok → "kapalı", ms yok');
   ok(by('usda').state === 'ok', 'USDA: aktif');
-  ok(by('off').state === 'ok', 'Open Food Facts: aktif');
+  ok(!by('off').state, 'Open Food Facts durum ve ağ kontrolüne katılmaz');
   ok(r.j.summary === 'warn', 'özet: bir sistem çalışmıyor → uyarı (warn)');
   ok(!r.txt.includes('secret-key') && !/api_key=/.test(r.txt), 'cevapta hiçbir anahtar yok');
   const g0 = hits.gem;

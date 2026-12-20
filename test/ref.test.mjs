@@ -1,11 +1,11 @@
-// Referans veritabanı testleri (sahte USDA ve Open Food Facts sunucularıyla). Çalıştır: node test/ref.test.mjs
+// Referans veritabanı testleri (sahte USDA sunucusuyla). Çalıştır: node test/ref.test.mjs
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { mapUsdaNutrients, mapOffNutriments } from '../refdb.js';
+import { mapUsdaNutrients } from '../refdb.js';
 
 
 async function waitReady(port, ms = 10000) {
@@ -49,22 +49,13 @@ ok(fnd.kcalDerived && fnd.per100.kcal === Math.round(80 + 40 + 45), 'USDA: enerj
 const usdaKj = mapUsdaNutrients([N(1062, 'Energy', 'kJ', 418.4), N(1003, 'Protein', 'G', 10)]);
 ok(near(usdaKj.per100.kcal,100,1e-9) && !usdaKj.kcalDerived, 'USDA: kaynak kJ bildiriyorsa gerçek enerji kcal değerine çevrilir');
 
-/* ---- Open Food Facts: *_100g alanları gram cinsinden ---- */
-const o = mapOffNutriments({ 'energy-kcal_100g': 520, proteins_100g: 6, carbohydrates_100g: 60, fat_100g: 28, 'saturated-fat_100g': 10, sugars_100g: 40,
-  sodium_100g: 0.1, calcium_100g: 0.12, 'vitamin-d_100g': 0.000005, 'vitamin-b12_100g': 0.0000024, iron_100g: 0.0018, 'vitamin-c_100g': 0.045, fiber_100g: 3.5 });
-ok(o.kcal === 520 && o.protein === 6 && o.carbs === 60 && o.fat === 28, 'OFF: makrolar');
-ok(near(o.sodium, 100) && near(o.calcium, 120) && near(o.iron, 1.8) && near(o.vitC, 45), 'OFF: gram → mg dönüşümü (sodyum, kalsiyum, demir, C)');
-ok(near(o.vitD, 5) && near(o.b12, 2.4), 'OFF: gram → mcg dönüşümü (D, B12)');
-const o2 = mapOffNutriments({ 'energy-kj_100g': 836, proteins_100g: 1, carbohydrates_100g: 10, fat_100g: 2, salt_100g: 1.25 });
-ok(near(o2.kcal, 199.8, 0.5) && near(o2.sodium, 500, 1), 'OFF: kJ → kcal ve tuzdan sodyum');
-const comma = mapOffNutriments({'energy-kcal_100g':'86,5',proteins_100g:'5,75',carbohydrates_100g:'10oops',fat_100g:'1,50'});
-ok(comma.kcal===86.5 && comma.protein===5.75 && comma.fat===1.5 && comma.carbs===undefined, 'OFF: ondalık virgül korunur, bozuk sayı reddedilir');
-ok(mapOffNutriments({ 'vitamin-a_100g': 0.0008 }).vitA === undefined, 'OFF: A vitamini (birim belirsiz) bilerek alınmıyor');
-
-/* ---- sunucu uçtan uca (sahte USDA + OFF) ---- */
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shr-'));
-const hits = { usda: 0, off: 0, offSearch: 0 };
+const hits = {usda:0, retired:0};
+const wafer = {fdcId:400,description:'Çikolatalı Gofret',brandOwner:'Ülker',dataType:'Branded',gtinUpc:'8690000000017',
+  servingSize:36,servingSizeUnit:'g',foodNutrients:[N(1008,'Energy','KCAL',520),N(1003,'Protein','G',6),
+    N(1004,'Total lipid (fat)','G',28),N(1005,'Carbohydrate, by difference','G',60),N(1093,'Sodium, Na','MG',100),
+    N(1087,'Calcium, Ca','MG',120),N(1114,'Vitamin D (D2 + D3)','UG',5)]};
 const mock = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x');
   res.setHeader('Content-Type', 'application/json');
@@ -72,7 +63,14 @@ const mock = http.createServer((req, res) => {
     hits.usda++;
     if (u.searchParams.get('api_key') !== 'usda-key') { res.writeHead(403); return res.end('{}'); }
     const q = u.searchParams.get('query');
-    if (!/dataType=Foundation,SR%20Legacy/.test(req.url)) { res.writeHead(400); return res.end('{}'); }
+    if (q.includes('kesinti')) { res.writeHead(503); return res.end('{}'); }
+    if (u.searchParams.get('dataType') === 'Branded') {
+      const alternate = {...wafer,fdcId:401,description:'Test UPC',gtinUpc:'0036000291452'};
+      const foods = q === '0036000291452' ? [wafer,alternate] :
+        q === '8690000000017' || q.includes('gofret') ? [wafer] : [];
+      return res.end(JSON.stringify({foods}));
+    }
+    if (u.searchParams.get('dataType') !== 'Foundation,SR Legacy') { res.writeHead(400); return res.end('{}'); }
     let foods = [];
     if (q.includes('chicken')) foods = [
       { fdcId: 100, description: 'Chicken, broilers or fryers, breast, meat only, raw', dataType: 'SR Legacy', foodNutrients: [N(1003, 'Protein', 'G', 22.5), N(1004, 'Total lipid (fat)', 'G', 2.62), N(1005, 'Carbohydrate, by difference', 'G', 0), N(1008, 'Energy', 'KCAL', 120)] },
@@ -83,37 +81,13 @@ const mock = http.createServer((req, res) => {
       foodNutrients:[N(1003,'Protein','G',24),N(1004,'Total lipid (fat)','G',16),N(1005,'Carbohydrate, by difference','G',3),N(1008,'Energy','KCAL',252)] }];
     res.writeHead(200); return res.end(JSON.stringify({ foods }));
   }
-  if (/^\/api\/v2\/product\/(\d+)\.json$/.test(u.pathname)) {
-    hits.off++;
-    if (!/OFF_UA|SporHocam/.test(req.headers['user-agent'] || '')) { res.writeHead(400); return res.end('{}'); }
-    const code = u.pathname.match(/product\/(\d+)/)[1];
-    if (code === '8690000000017') { res.writeHead(200); return res.end(JSON.stringify({ status: 1, product: { code, product_name: 'Çikolatalı Gofret', brands: 'Ülker, Ulker', quantity: '36 g', serving_quantity: 36,
-      nutriments: { 'energy-kcal_100g': 520, proteins_100g: 6, carbohydrates_100g: 60, fat_100g: 28, 'saturated-fat_100g': 10, sugars_100g: 40, sodium_100g: 0.1, calcium_100g: 0.12, 'vitamin-d_100g': 0.000005 } } })); }
-    if (code === '0036000291452') { res.writeHead(200); return res.end(JSON.stringify({ status: 1, product: { code, product_name: 'Test UPC', nutriments: { 'energy-kcal_100g': 100, proteins_100g: 1, carbohydrates_100g: 20, fat_100g: 2 } } })); }
-    res.writeHead(404); return res.end(JSON.stringify({ status: 0 }));
-  }
-  if (u.pathname === '/search') {
-    hits.offSearch++;
-    const query=u.searchParams.get('q')||'';
-    if(query.includes('kesinti')) { res.writeHead(503); return res.end('{}'); }
-    const cheese=[
-      {code:'8690347030154',product_name_tr:'Olgunlaştırılmış Tam Yağlı Kaşar Peyniri',brands:['xx:kaanlar'],
-        nutriments:{'energy-kcal_100g':351,proteins_100g:23.5,carbohydrates_100g:0,fat_100g:28.5}},
-      {code:'8682214707146',product_name_tr:'Tam Yağlı Taze Kaşar Peyniri',product_name:'Kaşar peyniri',brands:['xx:Mis'],
-        nutriments:{'energy-kcal_100g':352,proteins_100g:24.5,carbohydrates_100g:2.2,fat_100g:26}},
-    ];
-    if(query.includes('taze yarım yağlı'))cheese.push({code:'8690347030239',product_name_tr:'Yarım Yağlı Taze Kaşar Peyniri',
-      brands:['xx:Test'],nutriments:{'energy-kcal_100g':260,proteins_100g:26,carbohydrates_100g:2,fat_100g:17}});
-    const wafer={code:'8690000000017',product_name:'Çikolatalı Gofret',brands:['xx:Ülker'],serving_quantity:36,
-      nutriments:{'energy-kcal_100g':520,proteins_100g:6,carbohydrates_100g:60,fat_100g:28,'saturated-fat_100g':10,sugars_100g:40,sodium_100g:0.1,calcium_100g:0.12,'vitamin-d_100g':0.000005}};
-    res.writeHead(200); return res.end(JSON.stringify({hits:query.includes('kaşar')?cheese:[wafer]}));
-  }
+  hits.retired++;
   res.writeHead(404); res.end('{}');
 });
 await new Promise(r => mock.listen(18071, r));
 const srv = spawn('node', ['--disable-warning=ExperimentalWarning', 'server.js'], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'],
   env: { ...process.env, PORT: '18070', DATA_DIR: dir, INVITE_CODE: 'k', USDA_API_KEY: 'usda-key', USDA_BASE: 'http://127.0.0.1:18071', OFF_BASE: 'http://127.0.0.1:18071', OFF_SEARCH_BASE:'http://127.0.0.1:18071',
-    OFF_SEARCH_GAP_MS: '50', OFF_PRODUCT_GAP_MS: '10', OFF_CONTACT: 'OFF_UA test' } });
+    ALLOW_EPHEMERAL_DATA:'true' } });
 let log = ''; srv.stdout.on('data', d => log += d); srv.stderr.on('data', d => log += d);
 await waitReady(18070);
 const base = 'http://127.0.0.1:18070'; let cookie = '';
@@ -131,7 +105,7 @@ try {
     { ix: 0, name: 'Fırın tavuk göğsü, derili', search: 'chicken breast cooked roasted', ai: { kcal: 160, protein: 30, carbs: 0, fat: 4 } },
     { ix: 1, name: 'Baklava', search: 'cake', ai: { kcal: 90, protein: 5, carbs: 15, fat: 1 } },
     { ix: 2, name: 'Menemen', search: null, ai: { kcal: 110, protein: 6, carbs: 5, fat: 8 } },
-    { ix: 3, name: 'Çikolatalı Gofret', brand: 'Ülker', inferred: true, ai: { kcal: 500, protein: 6, carbs: 60, fat: 27 } },
+    { ix: 3, name: 'Çikolatalı Gofret', brand: 'Ülker', inputName:'Ülker Çikolatalı Gofret', search:'çikolatalı gofret', inferred: true, ai: { kcal: 500, protein: 6, carbs: 60, fat: 27 } },
     { ix: 4, name: 'X', barcode: '8690000000017' },
     { ix: 5, name: 'Yarım yağlı kaşar peyniri', inputName: 'Yarım yağlı kaşar peyniri', search: 'mozzarella part skim', inferred:true },
     { ix: 6, name: 'Chicken, broilers or fryers, breast, meat only, cooked, roasted', search: 'chicken breast cooked roasted' },
@@ -142,7 +116,7 @@ try {
     R[6].ref.per100.vitD===0.1 && R[6].ref.per100.b12===0.34, 'lookup: tam eşleşen USDA profili mikro besinleriyle doğrudan uygulanır');
   ok(R[1].ref === null, 'lookup: uyuşmayan USDA adayı öneri olarak sunulmaz');
   ok(R[2].ref === null, 'lookup: aramasız (Türk yemeği) kalem atlandı');
-  ok(R[3].ref?.source === 'off' && R[3].ref.accepted, 'lookup: tam adı ve markası eşleşen ürün otomatik uygulanır');
+  ok(R[3].ref?.profile.source === 'USDA' && R[3].ref.accepted, 'lookup: tam adı ve markası eşleşen ürün otomatik uygulanır');
   ok(R[4].ref.accepted && R[4].ref.per100.sodium === 100 && R[4].ref.per100.calcium === 120 && near(R[4].ref.per100.vitD, 5, 1e-10), 'lookup: barkod doğrudan kabul, gram → mg/mcg doğru');
   ok(R[5].ref === null && R[5].why === 'no_match', 'lookup: yarım yağlı kaşara mozzarella profili sunulmaz');
   const before = { ...hits };
@@ -164,49 +138,36 @@ try {
   ok(automatic[1]===null, 'pişmiş ve çiğ arasındaki çelişkide referans sunulmaz');
   ok(automatic[2].profile.id==='usda:100:fdc-v2' && automatic[2].accepted, 'USDA aramasında benzersiz tam ad eşleşmesi otomatik kullanılır');
   ok(automatic[3]===null, 'modelin arama terimi tek başına ürünün kimliğini doğrulamaz');
-  ok(!automatic[4]?.accepted && !automatic[5]?.accepted, 'CoFID basmati verisi yeni hesaplamada bir USDA kaydı olarak kullanılmaz');
+  ok(automatic[4]?.accepted && automatic[4].profile.id==='usda:450905:fdc-v2', 'çiğ basmati USDA paket verisiyle doğrudan eşleşir');
+  ok(!automatic[5]?.accepted, 'pişmiş olarak yorumlanan çiğ basmatiye yanlış referans uygulanmaz');
   ok(!automatic[6]?.accepted, 'model basmati çeşidini atladığında genel pirinç kaydı otomatik kullanılmaz');
 
   r = await call('POST', '/api/lookup', {direct:true,items:[
     {ix:0,name:'Chicken, broilers or fryers, breast, meat only, raw'},
     {ix:1,name:'Ülker Çikolatalı Gofret'},
-    {ix:2,name:'Ülker Fındıklı Gofret'},
+    {ix:2,name:'Ülker Fındıklı Gofret',brand:'Ülker'},
   ]});
   const direct = r.j.results.map(item => item.ref);
   ok(direct[0]?.accepted && direct[0].profile.id==='usda:100:fdc-v2', 'yapay zekâ öncesinde tam USDA kimliği otomatik kullanılır');
-  ok(direct[1]?.accepted && direct[1].profile.id==='off:08690000000017', 'tam marka ve ürün adı Open Food Facts profilini otomatik seçer');
+  ok(direct[1]?.accepted && direct[1].profile.id==='usda:400:fdc-v2', 'tam marka ve ürün adı USDA profilini otomatik seçer');
   ok(direct[2]===null, 'benzer marka farklı ürün çeşidiyle eşleştirilmez');
-  r = await call('POST', '/api/lookup', {direct:true,items:[
-    {ix:0,name:'Kaşar peyniri'},
-    {ix:1,name:'Kasar peynirini'},
-    {ix:2,name:'Mis Kaşar Peyniri'},
-    {ix:3,name:'Yarım yağlı kaşar'},
-    {ix:4,name:'Eski kaşar'},
-    {ix:5,name:'Kesinti örneği'},
-    {ix:6,name:'Taze yarım yağlı kaşar'},
-  ]});
-  const [plain,ascii,branded,half,aged,unavailable,halfMatch] = r.j.results;
-  ok(plain.ref?.accepted && plain.ref.profile.id==='off:08682214707146' && /Mis.*yağ oranı/.test(plain.ref.note)
-    && plain.ref.per100.kcal===352, 'markasız kaşar için taze/tam yağlı kaynak örneği açıklanır');
-  ok(ascii.ref?.profile.id===plain.ref.profile.id, 'Türkçe karakter ve çekim farkı aynı kaşar kaydını seçer');
-  ok(branded.ref?.profile.id===plain.ref.profile.id && branded.ref.accepted && !branded.ref.note, 'markalı kaşarda Open Food Facts ürün adının iki biçimi tanınır');
-  ok(!half.ref && aged.ref?.accepted && aged.ref.profile.id==='off:08690347030154', 'yağ oranı değiştirilmez ve eski kaşar ayrı eşleşir');
-  ok(halfMatch.ref?.accepted && halfMatch.ref.per100.fat===17, 'yarım yağlı kaşar kendine ait bir kaynak bulununca doğrudan kullanılır');
-  ok(!unavailable.ref && unavailable.why==='unavailable', 'ürün araması kesintisi boş sonuç gibi saklanmaz');
-  r = await call('GET', '/api/foods/search?q='+encodeURIComponent('kaşar peyniri')+'&online=1');
-  ok(r.s===200 && r.j.items.length===2 && r.j.items.every(item=>item.profile.source==='Open Food Facts'), 'ürün araması yerel katalog olmadan iki kaşar çeşidini listeler');
+  r = await call('POST','/api/lookup',{direct:true,items:[{ix:0,name:'Kesinti örneği'},{ix:1,name:'Yarım yağlı kaşar'}]});
+  ok(r.j.results[0].why==='unavailable' && r.j.results[1].why==='no_match', 'USDA kesintisi ve kaynakta olmayan besin farklı sonuçlanır');
+  r = await call('GET','/api/foods/search?q='+encodeURIComponent('çikolatalı gofret')+'&online=1');
+  ok(r.s===200 && r.j.items.length===1 && r.j.items[0].profile.source==='USDA', 'ürün araması USDA Branded sonucunu gösterir');
   r = await call('GET', '/api/foods/profile?id=cofid:11-857:2021');
   ok(r.s === 200 && r.j.profile.source === 'CoFID' && r.j.nutrition.kcal === 351, 'geçmiş CoFID profili kendi kimliğiyle korunur');
 
   r = await call('GET', '/api/barcode/8690000000017');
   ok(r.s === 200 && r.j.product.name === 'Çikolatalı Gofret' && r.j.product.brand === 'Ülker' && r.j.product.servingG === 36 && r.j.product.per100.kcal === 520, 'barkod: ürün adı, marka, porsiyon (36 g) ve değerler');
   r = await call('GET', '/api/barcode/036000291452');
-  ok(r.s === 200 && r.j.product.id === '0036000291452', 'barkod: 12 haneli UPC-A başına 0 eklenmiş EAN-13 olarak bulundu');
+  ok(r.s === 200 && r.j.product.barcode === '0036000291452', 'barkod: 12 haneli UPC-A başına 0 eklenmiş EAN-13 olarak bulundu');
   r = await call('GET', '/api/barcode/1234567890123');
   ok(r.s === 404 && /bulunamadı/.test(r.j.error), 'barkod: bulunamayan ürün → Türkçe 404 mesajı');
-  const c1 = hits.off; await call('GET', '/api/barcode/1234567890123');
-  ok(hits.off === c1, 'barkod: bulunamayan sonuç da önbelleğe alındı');
+  const c1 = hits.usda; await call('GET', '/api/barcode/1234567890123');
+  ok(hits.usda === c1, 'barkod: bulunamayan sonuç da önbelleğe alındı');
   ok((await call('GET', '/api/barcode/abc')).s === 404, 'barkod: geçersiz biçim reddedildi');
+  ok(hits.retired===0, 'devreden çıkan kaynaklara dış ağ çağrısı yapılmadı');
   ok(!/usda-key/.test(log), 'günlükte USDA anahtarı yok');
 } catch (e) { fail++; console.log('TEST HATASI', e); }
 srv.kill(); mock.close();

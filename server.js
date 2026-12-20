@@ -10,13 +10,10 @@ import { DatabaseSync } from 'node:sqlite';
 import { createRefDb } from './refdb.js';
 import { createLocalFoods } from './localfoods.js';
 import { createFoodProfiles } from './foodprofiles.js';
-import { createDietStore } from './diet-store.js';
-import { DietError } from './diet-engine.js';
-import { energyCheck, plausibleProfile, portionNutrition, quantity } from './public/nutrition.js';
+import { energyCheck, portionNutrition, quantity } from './public/nutrition.js';
 import { parseSegments, buildNights, mergeNights } from './sleep.js';
 import { generateVapid, sendWebPush, endpointAllowed, fromB64u } from './webpush.js';
 import { dueReminders, validTz } from './pushrules.js';
-import { openCatalog, catalogInfo, searchCatalog } from './catalog.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const env = process.env;
@@ -58,7 +55,6 @@ const SETTING_DEFAULTS = () => ({
   max_users: String(Number(env.MAX_USERS) || 10),
   // Sohbet sekmesi (yapay zekâ asistanı) açık mı? Yönetim panelinden kapatılır.
   chat_enabled: env.CHAT_ENABLED === 'false' ? 'false' : 'true',
-  diet_enabled: 'true',
   // Kullanıcılar, yöneticinin verilerine baktığını (view_data) kendi ekranlarında görsün mü? Varsayılan: hayır.
   show_access_log: 'false',
 });
@@ -119,7 +115,13 @@ function backupDb(kind, keep, required = false) {
   }
 }
 const hasTable = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?");
-const needsBackup = ['food_profiles','diet_programs','diet_checkins'].some(table => !hasTable.get(table));
+const needsBackup = !hasTable.get('food_profiles');
+const archivedDietDeletes = ['diet_checkins', 'diet_programs']
+  .filter(table => hasTable.get(table))
+  .map(table => db.prepare(`DELETE FROM ${table} WHERE user_id=?`));
+function eraseArchivedDiet(userId) {
+  for (const statement of archivedDietDeletes) statement.run(userId);
+}
 backupDb('start', Number(env.BACKUP_KEEP_START) || 5, needsBackup);
 db.exec(`
 PRAGMA journal_mode=WAL;
@@ -248,7 +250,7 @@ const q = {
   fcPurge: db.prepare('DELETE FROM food_cache WHERE created<?'),
 };
 
-/* referans veritabanı önbelleği (USDA / Open Food Facts); bulunamayanlar (null) da 1 gün saklanır */
+/* referans veritabanı önbelleği (USDA); bulunamayanlar (null) da 1 gün saklanır */
 const refCache = {
   get(key, ttl) {
     const r = q.fcGet.get(key);
@@ -966,8 +968,6 @@ async function runStatus() {
       () => httpOk(`${OPENAI_COMPAT[k].base}/models`, { Authorization: `Bearer ${env[KEY_ENV[k]]}` }))),
     probe('usda', 'USDA (besin veritabanı)', async () => !ref.usdaEnabled() ? { off: 'anahtar tanımlı değil' }
       : httpOk(`${(env.USDA_BASE || 'https://api.nal.usda.gov/fdc/v1').replace(/\/$/, '')}/foods/search?query=egg&pageSize=1&api_key=${encodeURIComponent(env.USDA_API_KEY)}`, {})),
-    probe('off', 'Open Food Facts (barkod)', async () => httpOk(`${(env.OFF_BASE || 'https://world.openfoodfacts.org').replace(/\/$/, '')}/api/v2/product/5449000000996.json?fields=code`,
-      { 'User-Agent': `SporHocam/1.0 (${env.OFF_CONTACT || 'kisisel-kullanim'})`, Accept: 'application/json' })),
   ]);
   const ai = items.filter(i => ['gemini', 'openrouter', 'nvidia', 'groq', 'cerebras', 'mistral'].includes(i.id));
   const aiOk = ai.some(i => i.state === 'ok');
@@ -987,41 +987,11 @@ async function handleStatus(req, res) {
 const referenceWords = name => String(name??'').toLocaleLowerCase('tr').replace(/ı/g,'i')
   .normalize('NFD').replace(/\p{M}/gu,'').match(/[\p{L}\p{N}]+/gu)||[];
 const referenceNameKey = name => referenceWords(name).sort().join(' ');
-const offNameKey = name => referenceNameKey(String(name || '').replace(/\b\d+(?:[.,]\d+)?\s*(?:g|gr|kg|ml|cl|l)\b/giu, ' '));
-const offExactName = (candidate, key) => {
-  if (!candidate.brand || !key) return false;
-  const brand = referenceWords(candidate.brand);
-  return (candidate.names || [candidate.name]).some(name => offNameKey(`${candidate.brand} ${name}`) === key ||
-    (offNameKey(name) === key && brand.every(word => referenceWords(name).includes(word))));
-};
-function kasarStyle(name) {
-  const match = /^(.*?)\b(?:kasar|kashar)(?: peynir(?:ini|i)?)?$/.exec(name);
-  if (!match) return null;
-  const fat = /\b(?:tam yagli|yarim yagli|az yagli|yagsiz)\b/.exec(match[1])?.[0];
-  const aging = /\b(?:taze|eski|olgunlastirilmis)\b/.exec(match[1])?.[0];
-  return match[1].replace(fat || '', '').replace(aging || '', '').trim() ? null : {fat, aging};
-}
-const agedKasar = style => ['eski','olgunlastirilmis'].includes(style);
-function offKasarExample(products, typed) {
-  return products.find(product => {
-    if (!product.brand || !plausibleProfile(product.per100) || energyCheck(product.per100)?.flagged ||
-        !/^\d{8,14}$/.test(product.id)) return false;
-    const name = referenceWords(product.name).join(' ');
-    const brand = referenceWords(product.brand).join(' ');
-    const style = kasarStyle(name.startsWith(brand + ' ') ? name.slice(brand.length + 1) : name);
-    if (!style) return false;
-    const sameFat = typed.fat ? typed.fat === style.fat : !style.fat || style.fat === 'tam yagli';
-    const sameAging = typed.aging === 'taze' ? style.aging === 'taze' : agedKasar(typed.aging) === agedKasar(style.aging);
-    return sameFat && sameAging;
-  });
-}
-
 async function handleLookup(req, res, user) {
   const body = await readBody(req, 200000);
   const items = Array.isArray(body.items) ? body.items.slice(0, 8) : [];
   const direct = body.direct === true;
   lookupLimit(user.id, 30);
-  let offSearches = 0;
   const out = [];
   for (const it of items) {
     if (!it || typeof it !== 'object') continue;
@@ -1029,72 +999,46 @@ async function handleLookup(req, res, user) {
     const name = String(it.name || '').slice(0, 120);
     const brand = String(it.brand || '').slice(0, 60);
     const inputName = String(it.inputName || name).slice(0, 120);
-    const namedProduct = brand && !referenceWords(brand).every(word => referenceWords(name).includes(word)) ? `${brand} ${name}` : name;
-    const local = !barcode && !brand && localFoods.resolveName(name);
-    let found = null, why = null, suggestion = '';
+    let found = null, why = null;
     if (barcode) {
-      try { found = await ref.offBarcode(barcode); }
-      catch (e) { why = 'unavailable'; console.error('[ref]', e.message); }
+      try { found = await ref.usdaBarcode(barcode); }
+      catch (error) { why = 'unavailable'; console.error('[ref]', error.message); }
       if (!found && !why) why = 'barcode_not_found';
     } else {
-      const profile = local?.source === 'USDA' && foodProfiles.remember(local);
-      if (profile) {
-        const terms = referenceWords(it.search).filter(word=>!STOP.has(word));
+      const local = !brand && localFoods.resolveName(name);
+      const terms = referenceWords(it.search).filter(word => !STOP.has(word));
+      if (local) {
         const referenceTerms = new Set(referenceWords(local.referenceName));
-        if (['boiled','roasted','fried','grilled','steamed','stewed','poached'].some(word=>referenceTerms.has(word))) referenceTerms.add('cooked');
-        const matchesInput = referenceNameKey(inputName) === referenceNameKey(name) || localFoods.resolveName(inputName)?.id === profile.id;
-        if (matchesInput && (it.inferred !== true || terms.every(word=>referenceTerms.has(word)))) {
-          out.push({ix:it.ix, ref:{...profile, profile, accepted:true, note:local.note}, why:null});
-          continue;
+        if (['boiled','roasted','fried','grilled','steamed','stewed','poached'].some(word => referenceTerms.has(word))) referenceTerms.add('cooked');
+        const sameInput = referenceNameKey(inputName) === referenceNameKey(name) || localFoods.resolveName(inputName)?.id === local.id;
+        if (sameInput && (it.inferred !== true || terms.every(word => referenceTerms.has(word)))) {
+          const profile = foodProfiles.remember(local);
+          if (profile) {
+            out.push({ix:it.ix,ref:{...profile,profile,accepted:true,note:local.note},why:null});
+            continue;
+          }
         }
       }
-      const terms = referenceWords(it.search).filter(word => !STOP.has(word));
-      const original = inputName === name ? local : localFoods.resolveName(inputName);
-      const translated = original?.source === 'CoFID' ? original.referenceName : '';
-      const query = direct ? translated || name : String(it.search || '');
-      if (!brand && query && ref.usdaEnabled()) {
+      const query = direct ? name : String(it.search || '');
+      if (query && ref.usdaEnabled()) {
         try {
-          const candidates = await ref.usdaCandidates(query);
-          const keys = new Set([referenceNameKey(inputName)]);
-          if (translated && (direct || terms.every(word => referenceWords(translated).includes(word)))) {
-            keys.add(referenceNameKey(translated));
+          const key = referenceNameKey(inputName);
+          let exact = brand ? [] : (await ref.usdaCandidates(query)).filter(candidate => referenceNameKey(candidate.name) === key);
+          if (!exact.length && (brand || (direct && referenceWords(inputName).length > 1))) {
+            exact = (await ref.usdaCandidates(query,{branded:true})).filter(candidate => {
+              if (!candidate.brand || (brand && referenceNameKey(candidate.brand) !== referenceNameKey(brand))) return false;
+              const productWords = referenceWords(candidate.name);
+              const includesBrand = referenceWords(candidate.brand).every(word=>productWords.includes(word));
+              return referenceNameKey(includesBrand ? candidate.name : `${candidate.brand} ${candidate.name}`) === key;
+            });
           }
-          const sameName = candidates.filter(candidate => keys.has(referenceNameKey(candidate.name)));
-          if (sameName.length === 1) found = sameName[0];
-        } catch (e) { why = 'unavailable'; console.error('[ref]', e.message); }
-      }
-      if (!found && name && (direct || brand)) {
-        try {
-          const typed = referenceWords(inputName).join(' ');
-          const genericKasar = direct && kasarStyle(typed);
-          const lookupName = it.inputName ? inputName : namedProduct;
-          const query = genericKasar && !genericKasar.fat && !genericKasar.aging ? 'kaşar peyniri' : lookupName;
-          const key = offNameKey(lookupName);
-          const catalog = catalogDb();
-          const stored = catalog ? searchCatalog(catalog, query, 20, 'off').map(item => ({...item, source:'off', id:item.code})) : [];
-          const matches = candidates => [...new Map(candidates.filter(item => offExactName(item, key))
-            .map(item => [String(item.id).padStart(14, '0'), item])).values()];
-          let matched = matches(stored), remote = [];
-          let example = genericKasar ? offKasarExample(stored, genericKasar) : undefined;
-          if (!matched.length && !example && (direct || offSearches < 2)) {
-            offSearches++;
-            remote = await ref.offCandidates(query);
-            matched = matches(remote);
-            if (genericKasar) example = offKasarExample(remote, genericKasar);
-          }
-          if (matched.length === 1) found = matched[0];
-          else if (example) {
-            found = example;
-            suggestion = `Tür için bir Open Food Facts örneği kullanıldı: ${example.brand} · ${example.name}. Ürün ve yağ oranı çeşitlere göre değişebilir.`;
-          }
-        } catch (e) { why = 'unavailable'; console.error('[ref]', e.message); }
+          if (exact.length === 1) found = exact[0];
+        } catch (error) { why = 'unavailable'; console.error('[ref]', error.message); }
       }
     }
-    if (found) {
-      const profile = foodProfiles.reference(found);
-      found = profile ? {...found, profile, per100:profile.per100, accepted:true, note:suggestion} : null;
-    }
-    out.push({ ix: it.ix, ref: found, why:found ? null : why || 'no_match' });
+    const profile = found && foodProfiles.reference(found);
+    out.push({ix:it.ix,ref:profile ? {...found,profile,per100:profile.per100,accepted:true} : null,
+      why:profile ? null : why || 'no_match'});
   }
   return send(res, 200, { results: out });
 }
@@ -1129,7 +1073,7 @@ async function handleAdmin(req, res, p, m, cu, ip) {
       invites: q.invList.all().map(r => ({ id: r.id, code: r.code, label: r.label, maxUses: r.max_uses, uses: r.uses, expires: r.expires, created: r.created,
         status: !r.active ? 'iptal' : r.expires && r.expires < now ? 'süresi doldu' : r.max_uses && r.uses >= r.max_uses ? 'doldu' : 'geçerli' })),
       masterInvite: !!env.INVITE_CODE,
-      settings: { registration: getSetting('registration'), aiUserLimit: Number(getSetting('ai_user_limit')), aiGlobalLimit: Number(getSetting('ai_global_limit')), maxUsers: Number(getSetting('max_users')), showAccessLog: getSetting('show_access_log') === 'true', chatEnabled: chatEnabled(), dietEnabled: dietEnabled() },
+      settings: { registration: getSetting('registration'), aiUserLimit: Number(getSetting('ai_user_limit')), aiGlobalLimit: Number(getSetting('ai_global_limit')), maxUsers: Number(getSetting('max_users')), showAccessLog: getSetting('show_access_log') === 'true', chatEnabled: chatEnabled() },
       backup: backupInfo(),
       stats: { users: users.length, aiToday: q.usageSum.get(day).n, aiCache: q.cacheCount.get().n, foodCache: q.foodCacheCount.get().n, dbBytes: dbBytes() },
       system: {
@@ -1183,10 +1127,6 @@ async function handleAdmin(req, res, p, m, cu, ip) {
     if (b.maxUsers !== undefined) out.max_users = String(intIn(b.maxUsers, 1, 1000, 'En fazla kullanıcı'));
     if (b.showAccessLog !== undefined) out.show_access_log = b.showAccessLog ? 'true' : 'false';
     if (b.chatEnabled !== undefined) out.chat_enabled = b.chatEnabled ? 'true' : 'false'; // kapatınca sohbet herkese kapanır
-    if (b.dietEnabled !== undefined) {
-      if (typeof b.dietEnabled !== 'boolean') throw new HttpError(400, 'bad_request', 'Geçersiz diyet ayarı.');
-      out.diet_enabled = String(b.dietEnabled);
-    }
     if (b.registration === 'open') await adminPw(admin, b.adminPassword, ip);   // herkese açmak riskli: şifre iste
     tx(() => { for (const [k, v] of Object.entries(out)) q.setPut.run(k, v); });
     logAdmin(admin.id, null, 'update_settings', out);
@@ -1254,7 +1194,7 @@ async function handleAdmin(req, res, p, m, cu, ip) {
     }
     if (action === 'wipe-data') {
       await adminPw(admin, b.adminPassword, ip);
-      tx(() => { q.delDocs.run(target.id); q.chatDelUserMsgs.run(target.id); q.chatDelUser.run(target.id); diet.erase(target.id); });
+      tx(() => { q.delDocs.run(target.id); q.chatDelUserMsgs.run(target.id); q.chatDelUser.run(target.id); eraseArchivedDiet(target.id); });
       logAdmin(admin.id, target.id, 'wipe_data');
       return send(res, 200, { ok: true });
     }
@@ -1296,11 +1236,6 @@ function readHealth(userId) {
   try { const r = q.docGet.get(userId, HEALTH_DOC); const d = r ? JSON.parse(r.data) : {}; return { days: d.days || {}, last: d.last || null, receipt: d.receipt || null }; }
   catch (e) { return { days: {}, last: null, receipt: null }; }
 }
-const diet = createDietStore(db, foodProfiles, readHealth, today);
-const dietEnabled = () => getSetting('diet_enabled') === 'true';
-function requireDiet() {
-  if (!dietEnabled()) throw new HttpError(503, 'diet_disabled', 'Diyet şu anda yönetici tarafından kapatılmış.');
-}
 function writeHealth(userId, h) {
   const days = {};
   Object.keys(h.days).sort().slice(-400).forEach(k => { days[k] = h.days[k]; });
@@ -1331,19 +1266,6 @@ function readSleep(userId) {
 }
 function writeSleep(userId, s) { q.putDoc.run(userId, SLEEP_DOC, JSON.stringify({ days: s.days, last: s.last, info: s.info }), Date.now()); }
 function genSyncKey() { return 'sh_' + rnd(24).toString('base64url'); }
-
-/* ------------------------------------------------------------------ ürün kataloğu (Open Food Facts toplu verisi + restoran menüleri)
-   DATA_DIR/catalog.db varsa "Ürün ara" onu kullanır; tools/build-catalog.mjs ile kurulur/yenilenir. Dosya değişince (mtime) yeniden açılır, yeniden başlatma gerekmez. */
-const CATALOG_FILE = path.join(DATA_DIR, 'catalog.db');
-const cat = { db: null, mtime: 0 };
-function catalogDb() {
-  let st; try { st = fs.statSync(CATALOG_FILE); } catch (e) { if (cat.db) { try { cat.db.close(); } catch (x) { /* kapalı */ } cat.db = null; } return null; }
-  if (!cat.db || st.mtimeMs !== cat.mtime) {
-    try { if (cat.db) cat.db.close(); } catch (e) { /* kapalı */ }
-    try { cat.db = openCatalog(CATALOG_FILE); cat.mtime = st.mtimeMs; } catch (e) { cat.db = null; console.error('[katalog] açılamadı:', e.message); }
-  }
-  return cat.db;
-}
 
 /* ------------------------------------------------------------------ bildirim sunucusu (Web Push)
    İstemci aboneliğini ve hatırlatma ayarını/bugünkü durumunu gönderir; sunucu her dakika kuralları (pushrules.js) değerlendirip yalnızca
@@ -1540,7 +1462,7 @@ async function handleApi(req, res, url) {
     if (c && c.user.disabled) c = null;
     return send(res, 200, {
       user: c ? publicUser(c.user) : null,
-      config: { registration: regMode(), hasUsers: q.userCount.get().n > 0, ai: aiEnabled(), chat: chatEnabled(), diet: dietEnabled(), images: { maxCount: 4, mediaTypes: IMG_TYPES }, ref: { usda: ref.usdaEnabled(), off: true } },
+      config: { registration: regMode(), hasUsers: q.userCount.get().n > 0, ai: aiEnabled(), chat: chatEnabled(), images: { maxCount: 4, mediaTypes: IMG_TYPES }, ref: { usda: ref.usdaEnabled() } },
     });
   }
 
@@ -1676,53 +1598,28 @@ async function handleApi(req, res, url) {
   }
 
   if (p.startsWith('/api/push/')) return handlePush(req, res, user, p, m);
-  if (p === '/api/diet' && m === 'GET') {
-    requireDiet();
-    return send(res, 200, diet.snapshot(user.id, {offset:url.searchParams.get('offset'),historyId:url.searchParams.get('history'),checkDate:url.searchParams.get('day')}));
-  }
-  if (['/api/diet/preview','/api/diet/start','/api/diet/change','/api/diet/checkin','/api/diet/food'].includes(p) && m === 'POST') {
-    const body = await readBody(req, 20000);
-    requireDiet();
-    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400,'bad_diet','Geçersiz diyet isteği.');
-    if (p === '/api/diet/preview') return send(res, 200, {preview:diet.prepare(body)});
-    if (p === '/api/diet/checkin') return send(res, 200, diet.checkin(user.id, body));
-    if (p === '/api/diet/food') return send(res, 200, diet.food(user.id, body));
-    return send(res, 200, p === '/api/diet/start' ? diet.start(user.id, body) : diet.change(user.id, body));
-  }
   if (p === '/api/foods/search' && m === 'GET') {
     lookupLimit(user.id, 200);
-    const db = catalogDb();
-    const qs = String(url.searchParams.get('q') || '').slice(0, 80);
+    const query = String(url.searchParams.get('q') || '').trim().slice(0, 80);
     const limit = Math.max(1, Math.min(50, Math.floor(Number(url.searchParams.get('limit')) || 20)));
-    const standard = qs.trim().length >= 2 ? localFoods.searchProfiles(qs).filter(p => p.source === 'USDA').slice(0, limit).map(p => {
-      const profile = foodProfiles.remember(p);
-      return profile && {id:profile.id, name:p.displayName || profile.name, src:'reference', per100:profile.per100, profile};
-    }).filter(Boolean) : [];
-    let items = [];
-    try {
-      if (db && qs.trim().length >= 2 && standard.length < limit) items = searchCatalog(db, qs, limit - standard.length, 'off').flatMap(item => {
-        const profile = foodProfiles.catalog(item);
-        return profile ? [{...item, per100:profile.per100, profile}] : [];
-      });
-    } catch (e) { console.error('[katalog] arama hatası:', e.message); }
-    if (url.searchParams.get('online') === '1' && qs.trim().length >= 2 && !standard.length && !items.length) {
+    const items = query.length >= 2 ? localFoods.searchProfiles(query).slice(0,limit).flatMap(food => {
+      const profile = foodProfiles.remember(food);
+      return profile ? [{id:profile.id,name:food.displayName || profile.name,src:'reference',per100:profile.per100,profile}] : [];
+    }) : [];
+    if (url.searchParams.get('online') === '1' && query.length >= 2 && !items.length && ref.usdaEnabled()) {
       try {
-        items = (await ref.offCandidates(qs)).flatMap(item => {
-          const profile = foodProfiles.barcodeProfile(item);
-          return profile ? [{...item, src:'off', per100:profile.per100, profile}] : [];
-        }).slice(0, limit);
-      } catch (e) {
-        console.error('[ref]', e.message);
-        throw new HttpError(503, 'ref_unavailable', 'Open Food Facts ürün araması şu anda yanıt vermiyor.');
+        const generic = await ref.usdaCandidates(query);
+        const candidates = generic.length ? generic : await ref.usdaCandidates(query,{branded:true});
+        for (const food of candidates.slice(0,limit)) {
+          const profile = foodProfiles.reference(food);
+          if (profile) items.push({...food,id:profile.id,src:'reference',per100:profile.per100,profile});
+        }
+      } catch (error) {
+        console.error('[ref]', error.message);
+        throw new HttpError(503, 'ref_unavailable', 'USDA ürün araması şu anda yanıt vermiyor.');
       }
     }
-    const seen = new Set();
-    return send(res, 200, { items:[...standard, ...items].filter(item => {
-      if (!item.profile) return true;
-      if (seen.has(item.profile.id)) return false;
-      seen.add(item.profile.id);
-      return true;
-    }), catalog:db ? catalogInfo(db) : false });
+    return send(res, 200, {items,catalog:false});
   }
   if (p === '/api/foods/profile' && m === 'GET') {
     const id = String(url.searchParams.get('id') || '').slice(0, 160);
@@ -1737,7 +1634,7 @@ async function handleApi(req, res, url) {
     const b = await readBody(req, 20000);
     const text = typeof b.text === 'string' ? b.text.slice(0, 2000) : '';
     if (!text.trim()) throw new HttpError(400, 'bad_request', 'Metin boş.');
-    const result = localFoods.estimate(text, {strict:b.strict === true, usdaOnly:b.usdaOnly === true});
+    const result = localFoods.estimate(text, {strict:b.strict === true});
     result.items = result.items.map(item => {
       const profile = foodProfiles.remember(item.profile);
       const per100 = profile?.per100 || item.per100;
@@ -1750,10 +1647,10 @@ async function handleApi(req, res, url) {
   if (bm && m === 'GET') {
     lookupLimit(user.id, 40);
     let prod = null;
-    try { prod = await ref.offBarcode(bm[1]); }
-    catch (e) { throw new HttpError(503, 'ref_unavailable', 'Open Food Facts şu an yanıt vermiyor, biraz sonra tekrar dene.'); }
-    if (!prod) throw new HttpError(404, 'not_found', 'Bu barkod Open Food Facts veritabanında bulunamadı.');
-    const profile = foodProfiles.barcodeProfile(prod);
+    try { prod = await ref.usdaBarcode(bm[1]); }
+    catch (e) { throw new HttpError(503, 'ref_unavailable', 'USDA şu anda yanıt vermiyor. Ürün adını yaz veya etiketi ekle.'); }
+    if (!prod) throw new HttpError(404, 'not_found', 'Bu barkod USDA veritabanında bulunamadı.');
+    const profile = foodProfiles.reference(prod);
     if (!profile) throw new HttpError(422, 'reference_incomplete', 'Bu barkodun besin değerleri eksik veya tutarsız. Ürün adını ve miktarını yaz veya etiket fotoğrafını ekle.');
     prod = {...prod, profile, per100:profile.per100};
     return send(res, 200, { product: prod });
@@ -1830,7 +1727,7 @@ async function handleApi(req, res, url) {
     return send(res, 200, { docs: rows });
   }
   if (p === '/api/docs' && m === 'DELETE') {
-    tx(() => { q.delDocs.run(user.id); q.chatDelUserMsgs.run(user.id); q.chatDelUser.run(user.id); diet.erase(user.id); });
+    tx(() => { q.delDocs.run(user.id); q.chatDelUserMsgs.run(user.id); q.chatDelUser.run(user.id); eraseArchivedDiet(user.id); });
     return send(res, 200, { ok: true });
   }
   const dm = p.match(/^\/api\/docs\/([^/]+)$/);
@@ -1913,7 +1810,7 @@ const server = http.createServer(async (req, res) => {
     serveStatic(req, res, url);
   } catch (e) {
     if (res.headersSent) return res.end();
-    if (e instanceof HttpError || e instanceof DietError) return send(res, e.status, { error: e.message, code: e.code });
+    if (e instanceof HttpError) return send(res, e.status, { error: e.message, code: e.code });
     console.error('beklenmeyen hata:', e);
     send(res, 500, { error: 'Sunucu hatası, tekrar dene.', code: 'server_error' });
   }
@@ -1922,7 +1819,7 @@ server.requestTimeout = 150000;
 server.listen(PORT, () => {
   console.log(`Spor Hocam http://0.0.0.0:${PORT} üzerinde çalışıyor. Veri: ${DATA_DIR}`);
   console.log(`Kayıt modu: ${regMode()} | yapay zekâ: ${aiEnabled() ? 'açık' : 'KAPALI (anahtar yok)'} | zincir: ${CHAINS.default.map(c => c.provider + ':' + c.model).join(' → ')}`);
-  console.log(`Referans veri: USDA ${ref.usdaEnabled() ? 'açık' : 'kapalı (USDA_API_KEY yok)'} | Open Food Facts açık`);
+  console.log(`Referans veri: USDA ${ref.usdaEnabled() ? 'açık' : 'kapalı (USDA_API_KEY yok)'}`);
   if (regMode() === 'closed' && q.userCount.get().n === 0)
     console.warn('UYARI: Kayıt kapalı ve hiç kullanıcı yok. INVITE_CODE ayarla ki ilk hesabı oluşturabilesin.');
 });

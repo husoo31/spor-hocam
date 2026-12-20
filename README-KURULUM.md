@@ -9,7 +9,7 @@ server.js            sunucu (bağımlılık yok, sadece Node.js 22.13+)
 public/              arayüz, manifest, servis çalışanı, ikonlar
 Dockerfile           Coolify bu dosyayla derler (ARM64 ve AMD64 uyumlu)
 .env.example         ortam değişkenleri örneği
-refdb.js            USDA + Open Food Facts araması, birim dönüşümü, eşleştirme
+refdb.js            USDA FoodData Central araması, birim dönüşümü, eşleştirme
 sleep.js            Apple Sağlık uyku parçalarını (evre, başlangıç, bitiş) gecelere çevirir
 test/*.test.mjs      testler:  node test/server.test.mjs, test/ref.test.mjs, test/admin.test.mjs, test/persist.test.mjs, test/health.test.mjs, test/sleep.test.mjs
 ```
@@ -38,7 +38,6 @@ test/*.test.mjs      testler:  node test/server.test.mjs, test/ref.test.mjs, tes
    - `GEMINI_API_KEY`: https://aistudio.google.com/apikey adresinden ücretsiz
    - `AI_CHAIN`: model sırası (aşağıya bak)
    - `USDA_API_KEY`: ücretsiz, genel besinlerin gerçek değerleri için (bölüm 5'e bak)
-   - `OFF_CONTACT`: Open Food Facts'e gönderilen kimlik için iletişim bilgin
 7. **Health Check** (isteğe bağlı): yol `/api/health`, port `3000`. (Dockerfile'da zaten tanımlı.)
 8. **Deploy**. Günlüklerde şu satırı görmelisin:
    `Kayıt modu: invite | yapay zekâ: açık | zincir: ...`
@@ -64,8 +63,8 @@ AI_CHAIN=gemini:gemini-3.1-flash-lite,gemini:gemini-3.5-flash-lite,gemini:gemini
 
 ## 5) Besin kaynakları ve hesaplama
 
-1. Yazıyla girilen ve yerel tabloda açıkça eşleşen kalemler yapay zekâ çağrısı olmadan hesaplanır. Yerel kaynaklar USDA FoodData Central SR Legacy, basmati çeşitleri için CoFID 2021 ve markalı Tilda kaydı için üretici etiketidir. Ürün araması çiğ, pişmiş ve yağ oranı farklı kayıtları listeler.
-2. Dış aramadaki USDA ve Open Food Facts adayları adla sıralanır. Barkod bire bir bir ürünü seçer. Adla bulunan aday için önizlemede ürünü ve hazırlanma şeklini kontrol edip kaynağı seç. Etiket değerlerini **Elle ekle** ile girebilirsin. Eşleşmeyen kalemlerin yapay zekâ sonucu tahmin olarak işaretlenir.
+1. Açıkça eşleşen besinler USDA FoodData Central verileriyle hesaplanır. Marka yazılmasa da besin türü, hazırlama biçimi ve gramaj açıkça eşleştiğinde önizlemede yüksek güven gösterilir. Basmati için USDA’daki çiğ beyaz, pişmiş beyaz ve çiğ esmer kayıtları ayrıdır.
+2. Barkod araması USDA Branded Foods içinde çalışır ve tam barkod eşleşmesi gerektirir. Uygun kaynak yoksa besin adı üzerinden yapay zekâ tahmini kullanılabilir. Etiketi bulunan ürünün değerleri elle girilebilir. Önceki CoFID ve Open Food Facts kayıtları geçmiş öğünlerde kendi kimliğiyle okunur.
 3. Kaynak kimliği ve 100 g değerleri SQLite içindeki `food_profiles` tablosunda saklanır. Öğün, kaynağın anlık kopyasını ve porsiyonunu içerir. Gramaj değiştiğinde sunucu ve tarayıcı aynı hesapla bütün değerleri günceller. Enerji denetimi kaynak kalorisini değiştirmez.
 
 Eski öğünler ilk açılışta dönüştürülmez. Tek tek düzeltmek için **Öğünler → Düzenle → Standart referansı kontrol et** yolunu kullan. Kaynak ve yeni değer onaylandıktan sonra seçili kayıt güncellenir. İlk şema değişikliğinde mevcut veritabanı yedeği alınamazsa uygulama yükseltmeyi durdurur. Salt okunur bir inceleme için veritabanı kopyası üzerinde `node tools/audit-foods.mjs /yol/spor.db /yol/catalog.db` çalıştırılabilir. Dosya yolu vermezsen araç yalnızca paketle gelen kaynakları inceler.
@@ -75,21 +74,7 @@ Eski öğünler ilk açılışta dönüştürülmez. Tek tek düzeltmek için **
 - **Kamerayla fotoğraf:** Bugün sekmesinde "🍽 Yemek fotoğrafı" ve "🏷 Etiket fotoğrafı" düğmeleri uygulama içi kamerayı açar (deklanşör + galeriden seçme).
 - **Yemek fotoğrafı** yapay zekâya porsiyonu tabak/çatal/bardak gibi referans nesnelerle ölçtürür; gram tahmini bir aralıkla ("140–230 g") ve "fotoğraftan tahmin" uyarısıyla gösterilir, güven en fazla "orta" olur. Miktarı tartıyla düzelttiğinde değerler güncellenir. Görüntülü yemek işleri "complex" model zincirini (`AI_CHAIN_COMPLEX`) kullanır; Yemek fotoğrafında bulunan adaylar önizlemede seçilebilir. **Etiket fotoğrafında** değerler etiketten okunur, referans araması yapılmaz.
 
-Sınırlar: USDA'da Türk yemekleri yoktur, onlar yapay zekâ tahmini + senin "Ürünlerim" kayıtlarınla gelir. Open Food Facts topluluk verisidir; eksik ya da hatalı kayıt olabilir, bu yüzden önizlemede "etiketle karşılaştır" uyarısı çıkar. Referanstan gelen kalemlerde kaynakta bulunmayan besin değerleri belirtilir; o değerler toplamlara dahil edilmez (tahmin yürütülmez). Aramalar sunucuda 30 gün önbelleğe alınır; Open Food Facts'in dakikadaki istek sınırına uyulur.
-
-### Akıllı Diyet ve hedef kilo
-
-- **Diyet** sekmesinde sihirbazı aç. Profildeki yaş, boy, cinsiyet ve hedef, son tartı, uygun yağ ölçümü ve yeterli adım kaydı varsa başlangıç önerisi olarak doldurulur. Antrenman günleri mevcut programdan veya son haftanın kayıtlarından doldurulur ve düzenlenebilir. Planın kalori ve makro hedefleri Diyet sekmesinde kullanılır. Bugün ve Analiz kendi hedefleriyle çalışır.
-- Hareket düzeyi adımında **Spor yapmıyorum** seçilirse kalori hedefi hesabı günlük hareket ve adımlarla yapılır.
-- Yönetici, **Ayarlar → Yönetim → Sistem → Diyet sekmesi açık** ayarı ile Diyet erişimini tüm hesaplar için yönetebilir. Özellik yeniden açıldığında planlar ve günlükler kullanılabilir.
-- Bazal harcama Mifflin–St Jeor ile hesaplanır: `10 × kilo + 6,25 × boy − 5 × yaş + cinsiyet sabiti` (erkek +5, kadın −161). Harcama tahmini bazal değer × antrenman dışı aktivite katsayısı (1,20–1,50), 3.000'in üzerindeki sınırlı adım payı ve haftaya dağıtılmış antrenman payından oluşur. İlk teori `kilo farkı × 7.700 / kalan gün` hesabıdır. Öngörü, seçilen kalori hedefini değişen bazal harcama ve hareket paylarıyla karşılaştırır, en fazla %8 metabolik uyumu hesaba katar ve ilerlemeyi uygulanabilir sınırlar içinde simüle eder.
-- Kayıp hızı stratejiye göre haftada vücut ağırlığının en çok %0,4 / %0,6 / %0,8'iyle sınırlanır. Azami açık sırasıyla 350 / 500 / 650 kcal ve tahmini harcamanın %15 / %20 / %22'si ile de sınırlıdır. Asgari alım bazal hız, 1.500 / 1.400 kcal eşiği ve makro alt sınırlarından en yükseğidir. Risk taraması, yaş ve BKİ sınırları plan oluşturulmadan sunucuda denetlenir. Bu sınırlar kişiye özel tıbbi güvenlik değerlendirmesi değildir.
-- Protein hedefi antrenman ve stratejiye göre 1,4–2 g/kg aralığında hesaplanır. Yağ hedefi için bir alt sınır uygulanır, karbonhidrat 4/4/9 enerji hesabını tamamlar ve lif hedefi yaklaşık 14 g/1.000 kcal'dir. Menü makroları, porsiyon ve kaynak bileşimine göre hedeflerden bir miktar farklı olabilir.
-- **Yediklerim** bölümünde hedef oluşturmadan da tükettiğin besini arayıp gramajıyla kaydedebilirsin. Besin profili ve gramajdan kalori ve makrolar hesaplanır. Aynı öğüne ait besinlere aynı öğün adını verirsen öğün toplamı da gösterilir. Besin kaydı olan günlerde toplam ve haftalık rapor bu kayıtları kullanır. Elle girilen veya takipten kopyalanan günlük toplam yalnızca besin kaydı olmayan günlerde kullanılır.
-- Kullanıcının seçtiği kilo ve hedef tarih planda aynen saklanır. Kalan süreye göre teorik haftalık kilo değişimi ve enerji farkı ayrı gösterilir. Hedef tarih önceliğinde, tahminin zamanında varmasını sağlayan en küçük güvenli enerji farkı aranır. Süre yetmiyorsa uygulanabilir kalori hedefi ve en erken varış tahmini ayrı gösterilir. Diğer stratejiler kendi başlangıç hızlarını kullanır.
-- Haftalık rapor bugün hariç iki 7 günlük dönemin her birinde en az 3 tartı ve 5 kalori kaydı arar. Diyet günlüğündeki kaloriye uyum, adımlar, performans puanı ve varsa karşılaştırılabilir setler değerlendirilir. Uygulanabilir bir değişiklik varsa en fazla 100 kcal önerilir. Onay, önceki hedefi geçmişte saklar.
-- Programlar `diet_programs`, günlük kayıtlar `diet_checkins` tablosunda hesaba göre saklanır ve tam SQLite yedeğine dahildir. İlk açılışta mevcut veritabanı şemadan önce yedeklenir. Daha önce diyet planı kullanan hesaplarda önceki günlük takip geçmişi bir defalık kopyalanır. Sonrasında Diyet günlüğüne elle giriş yapılabilir veya **Takipten kopyala** ile seçili günün eksik alanları doldurulabilir.
-- Birim ve HTTP testleri için `node --test test/diet.test.mjs`. Mobil E2E testi `node test/browser/diet.e2e.mjs` ile çalışır. Playwright ayrı bir test ortamında bulunmalı. `PLAYWRIGHT_MODULE` ve `CHROMIUM_BIN` ile mevcut araçlara işaret edebilirsin.
+USDA’da uygun kaydı olmayan yerel yemekler yapay zekâ tahmini olarak gösterilir. Kaynakta bildirilmeyen mikro besinler hesaplanan toplama eklenmez. Eski Diyet planları ve günlükleri mevcut SQLite veritabanı ve yedeklerinde durur.
 
 ### Antrenman günlüğü ve güç takibi
 - **Bugün ekranı:** Kart her gün "Bugün antrenman yaptın mı?" diye sorar (🏋 Yaptım / 😴 Dinlenme günü); cevaplanana kadar kart görünür kalır. *Yaptım* deyince hareket seçilir (daha önce girdiklerin + ~40 yaygın hareket önerilir, yenisini de yazabilirsin), her hareket için set satırları girilir: **kg × tekrar**. Önceki antrenmandaki değerler "Geçen sefer" olarak gösterilir, *↺ Kopyala* ile tek dokunuşta doldurulur (kendiliğinden doldurulmaz, yanlış veri girmesin diye). Ağırlıksız hareketlerde kg boş bırakılır.
@@ -171,7 +156,7 @@ Deep|..."}`. `kcal` ve `sleep` ikisi de isteğe bağlıdır ama en az biri gerek
 | Bir yapay zekâ modeli kapanır / kotası dolar / yanıt vermez | Zincirdeki sıradaki modele geçilir. Bozuk model 1 dk–6 saat arası **geçici dışlanır** (devre kesici), her istekte zaman kaybettirmez. Fotoğrafsız bekleme en fazla 35 sn. Durum panelinde "Yapay zekâ sırası" görünür. |
 | Gemini tamamen düşer | OpenRouter / Groq / Cerebras / Mistral / NVIDIA yedekleri (anahtarları tanımlıysa). Anahtar eklemek için ilgili `*_API_KEY` ve `AI_CHAIN`. |
 | **Tüm yapay zekâ servisleri** düşer | Uygulama yazdığını **yerel besin tablosundan** (USDA SR Legacy kopyası, 7793 besin, internetsiz) yaklaşık hesaplar. Tabloda olmayan yemeği (menemen, lahmacun…) **uydurmaz**, "bulunamadı" der. |
-| USDA / Open Food Facts çöker | Yerel tablo ve 30 günlük önbellek devreye girer. |
+| USDA yanıt vermez | Yerel tablo ve 30 günlük önbellek devreye girer. |
 | Uygulama takılır / sağlıksız olur | `ops/spor-watchdog.sh` (cron, dakikada bir) yalnızca bu konteyneri yeniden başlatır. Konteyner yoksa ya da dışarıdan erişilemiyorsa kaydeder (Coolify/Traefik'e dokunmaz). |
 | Veri kaybı | Veritabanı günde bir **doğrulanmış** (bütünlük denetimli) yedeklenir, son 14 yedek konteynerde; `ops/spor-backup-sync.sh` (cron, 04:15) bunları sunucu diskine (`~/spor-backups`, son 30) kopyalar. Yönetici panelinde "Şimdi yedekle". |
 
@@ -187,7 +172,7 @@ Deep|..."}`. `kcal` ve `sleep` ikisi de isteğe bağlıdır ama en az biri gerek
 | Bir arkadaş şifresini ve kurtarma kodunu kaybetti | Panelden *Yönet → Geçici şifre üret*; ilk girişte yeni şifre belirler |
 | Giriş yapınca hemen atıyor | HTTPS/alan adı sorunu; siteyi `https://` ile açtığından emin ol |
 | Hesaplamada "📚 USDA" satırı hiç çıkmıyor | Önce ürünün ve hazırlama şeklinin yerel kaynakta bulunduğunu kontrol et. Dış USDA araması için `USDA_API_KEY` gerekir. |
-| Barkod "bulunamadı" diyor | Ürün Open Food Facts'te yok; besin etiketinin fotoğrafını ekleyerek hesaplat |
+| Barkod "bulunamadı" diyor | Ürün USDA’da bulunamadıysa adını yaz veya etiket fotoğrafını ekle |
 | Güncelleme sonrası veriler gitmiş | `/data` için kalıcı depolama (volume) eklenmemiş; önce `/data/backups/` içine bak |
 | Günlükte "DURDURULDU: ... kalıcı bir volume değil" | Coolify → Persistent Storage'a `/data` volume'u ekle, yeniden deploy et |
 | Ana ekrana ekle çıkmıyor | HTTPS gerekir; sertifika alınmamış olabilir |
@@ -197,7 +182,7 @@ Arayüz telefon öncelikli tasarlandı ve gerçek bir Chromium'da telefon boyutl
 Gerçek bir iPhone/Android cihazda denemedim; ilk kullanımda bir yerde sorun görürsen ekran görüntüsüyle bildir.
 
 ## Bilinen sınırlar
-- USDA ve Open Food Facts'in gerçek sunucularını geliştirme ortamımda deneyemedim (ağ erişimi yok); eşleme ve dönüşümler USDA/Open Food Facts yanıt biçimine göre yazılıp sahte sunucularla test edildi. İlk kullanımda birkaç yiyecekle kontrol et.
+- USDA verisi yerel olarak çalışır. Çevrimiçi USDA araması ve barkod eşleştirmesi için `USDA_API_KEY` gerekir.
 - Gemini model adları (`gemini-3-flash-preview` vb.) Google tarafından değiştirilebilir; ilk kurulumda `test_models.py --list` ile doğrula.
 - Çevrimdışıyken kayıt girebilirsin (internet gelince eşitlenir) ama yapay zekâ hesaplaması internet ister.
 - Docker derlemesini ve gerçek Gemini çağrısını geliştirme ortamımda deneyemedim; sunucu ve arayüz sahte Gemini sunucusuyla uçtan uca test edildi.
@@ -215,22 +200,6 @@ Ayarlar → Tercihler → Hatırlatmalar → **Bildirim sunucusunu aç** ile tel
 - **Güvenlik:** Sunucu yalnızca bilinen tarayıcı push servislerine (FCM, Mozilla, Apple, Windows) istek atar; kullanıcının verdiği başka bir adrese (örn. iç ağ) göndermez. Kullanıcı başına en çok 5 cihaz tutulur; çıkış yapınca ve hesap silinince abonelikler silinir. Geçersiz abonelikler (404/410) otomatik temizlenir.
 - **Dinlenme zamanlayıcısı ve alarm:** Bugün ekranında 60 sn / 90 sn / 2 dk / 3 dk düğmeleri ve kendi süre kutusu ("75", "1:30", "2 dk"). Bildirim sunucusu açıksa süre dolunca sunucu telefona bildirim gönderir; **alarm modu** (Tercihler'den kapatılır) bildirimi kalıcı yapar ve durdurulana kadar `PUSH_REST_REPEAT_MS` (varsayılan 20 sn) arayla en çok 7 kez tekrarlar (Durdur düğmesi, bildirime dokunma, kaydırma ya da uygulamayı açma zinciri keser). Zamanlayıcılar sunucu bellekte tutulur (en çok 15 dk); sunucu yeniden başlarsa o anki sayaç bildirimsiz kalır. Uygulama ekranda açıkken bildirim gösterilmez, ses ve titreşim yeterlidir. Web uygulaması telefonun yerel alarmı gibi kesintisiz çalamaz.
 - **Sorun giderme:** "Deneme bildirimi gönder" düğmesi sunucudan cihaza tam yolu sınar ve push servisinin cevabını (adı, HTTP kodu, açıklaması) ekranda gösterir; aynı bilgi sunucu günlüğünde `[bildirim] gönderilemedi` satırıdır. Gelmiyorsa tarayıcı/telefon ayarlarından bu site için bildirim iznini ve pil tasarrufunu kontrol et.
-
-## Ürün kataloğu (milyonlarca ürün + restoran menüleri)
-Bugün ekranındaki **🔎 Ürün ara**, `DATA_DIR/catalog.db` dosyasını arar (SQLite FTS5, Türkçe karakterlerden bağımsız). Katalog repoda **yoktur**; sunucuda kurulur ve yenilenir. Dosya yoksa uygulama eskisi gibi çalışır (barkod + yazıyla hesaplama).
-
-**Kurulum** (Coolify → uygulama → *Terminal*, internet gerekir):
-```
-node tools/build-catalog.mjs            # Türkiye'de satılan ürünler (varsayılan) + /data/menus içindeki restoran CSV'leri
-node tools/build-catalog.mjs --all      # dünyadaki tüm ürünler (milyonlarca)
-node tools/build-catalog.mjs --countries turkey,germany,united-kingdom
-node tools/build-catalog.mjs --menus /data/menus --no-off    # yalnızca restoran menüleri
-```
-- **Gerçek veri (ölçüm):** Open Food Facts'te Türkiye etiketli ürünlerin çoğunda besin değeri girilmemiş: 7.867 üründen yalnızca ~1.200'ü kullanılabilir (4.999'unda kalori yok, 1.637'sinin adı yok). Türkiye'de satılan uluslararası markalar (Coca-Cola, Nutella, Oreo, Pringles…) için **`--all`** önerilir; aramada Türkiye'de satılan ürünler her zaman öne alınır.
-- **Boyut/süre:** Open Food Facts CSV'si ≈ 1 GB indirme. Ölçümümüz: 600 bin ürün ≈ 9 sn ve 105 MB (gerçek dosyada sütun sayısı çok olduğundan birkaç dakika sürer; `--all` için `/data` volume'unda birkaç GB boş yer bırak). Yenilemek için komutu tekrar çalıştır (örn. ayda bir); sunucu yeni dosyayı yeniden başlamadan kullanır.
-- **Neler alınır:** Kalorisi olan ve en çok bir makrosu (protein/karbonhidrat/yağ) eksik, akla uygun (makrolar 100 g'ı aşmayan) ürünler; eksik değer boş kalır, uydurulmaz. `--strict` ile dört değerin hepsi şart olur. Şekeri karbonhidrattan fazla olan satırlarda yalnızca şeker alanı atılır. Araç sonunda kaç ürünün etiketli olduğunu, kaçının alındığını ve neden elendiğini yazar.
-- **Restoran menüleri:** Açık bir restoran veri kümesi yoktur; zincirlerin **kendi yayımladığı** besin değeri tablolarını CSV'ye aktarırsın. `tools/menu-sablonu.csv` şablonunu `/data/menus/` içine (her restoran ayrı dosya olabilir) kopyalayıp doldur, sonra `node tools/build-catalog.mjs --no-off` (ya da yukarıdakilerden biri). Değerler porsiyon başınadır; tahmin yazma. Kalorisi makrolarla ±%35'ten fazla uyuşmayan satırlar atlanır ve araç kaç satırın atlandığını yazar.
-- **Lisans:** Open Food Facts verisi ODbL lisanslıdır (topluluk verisi; kaynak olarak belirtilir, değerler etiketle karşılaştırılmalıdır). Türetilmiş veritabanını başkalarına dağıtırsan aynı lisansla paylaşmalısın; yalnızca kendi sunucunda kullanmak serbesttir.
 
 ## Programı değiştir (gün takası)
 Bugün ekranındaki **🔁 Programı değiştir** kartı, başka günün antrenmanını yaptığında iki günün programını **o hafta için** takas eder (`S.plan.over`: tarih → hangi haftanın gününün programı geçerli). Ayarlar → Program'daki haftalık program değişmez; takas pazartesi–pazar haftasıyla sınırlıdır ve "Eski düzene döndür" ile silinir. Girilmiş setler korunur. Sunucu tarafı antrenman hatırlatması haftanın gününe göre çalışmaya devam eder (takas hatırlatma gününü kaydırmaz).

@@ -110,18 +110,10 @@ const call = async (method, p, body) => { const headers = { 'Content-Type': 'app
 try {
   ok((await call('GET', '/api/foods/search?q=ayran')).s === 401, 'oturumsuz arama 401');
   await call('POST', '/api/register', { username: 'Ali', password: 'sifre12345-xyz', invite: 'davet-kodu-123', consent: true });
-  let r = await call('GET', '/api/foods/search?q=' + encodeURIComponent('ülker çikolatalı'));
-  ok(r.s === 200 && r.j.items[0]?.name === 'Çikolatalı Gofret' && r.j.catalog.total === 3008 && r.j.catalog.off === 3006, 'sunucu: arama + katalog bilgisi (3006 ürün + 2 menü)');
-  r = await call('GET', '/api/foods/search?q=a'); ok(r.s === 200 && r.j.items.length === 0, '1 harflik arama boş döner');
-  r = await call('GET', '/api/foods/search?q=' + encodeURIComponent('burger') + '&limit=1'); ok(r.j.items.every(item => item.src !== 'menu') && r.j.items.length <= 1, 'ürün aramasında restoran verisi dışarıda ve limit korunuyor');
-  // sıcak yenileme: katalogu --all ile yeniden kur, sunucuyu yeniden başlatmadan Nutella görünür
-  ok((await call('GET', '/api/foods/search?q=nutella')).j.items.length === 0, 'varsayılan kapsamda Nutella (Fransa) yok');
-  await sleep(1100); build('--src', csvPath, '--menus', path.join(tmp, 'menus'), '--all');
-  r = await call('GET', '/api/foods/search?q=ayran'); const ix = n => r.j.items.findIndex(x => n(x));
-  ok(ix(x => x.brand === 'Danone') > ix(x => x.name.startsWith('Ayran Tuzlu')) && ix(x => x.brand === 'Danone') > ix(x => x.brand === 'Sütaş') && ix(x => x.brand === 'Danone') >= 0, 'dünya kataloğunda Türkiye\'de satılan ürünler öne alınır (metin uyumu daha iyi olan Fransız "Ayran" sonra gelir)');
-  r = await call('GET', '/api/foods/search?q=nutella'); ok(r.j.items[0]?.name === 'Nutella' && r.j.catalog.scope === 'dünya', 'katalog yenilenince sunucu yeniden başlamadan yeni dosyayı kullanır (--all: Nutella)');
-  // katalog yoksa
-  fs.rmSync(dbFile); r = await call('GET', '/api/foods/search?q=ayran'); ok(r.s === 200 && r.j.catalog === false && r.j.items.length === 0, 'katalog dosyası yoksa hata değil, catalog:false döner');
+  let r = await call('GET','/api/foods/search?q='+encodeURIComponent('ülker çikolatalı'));
+  ok(r.s===200 && r.j.items.length===0 && r.j.catalog===false, 'eski katalog dosyası yeni besin aramasına katılmaz');
+  r = await call('GET','/api/foods/search?q='+encodeURIComponent('çiğ pirinç')+'&limit=1');
+  ok(r.s===200 && r.j.items.length===1 && r.j.items[0].profile.source==='USDA', 'yerel USDA sonucu ve limit korunur');
 } finally { srv.kill(); }
 console.log(`\n${pass} geçti, ${fail} başarısız`);
 process.exit(fail ? 1 : 0);

@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { applyMealNutrition, energyCheck, nutrientValues, nutritionEvidence, plausibleProfile, portionNutrition, quantity } from './public/nutrition.js';
 
 export function createFoodProfiles(db, localFoods) {
@@ -26,29 +25,12 @@ export function createFoodProfiles(db, localFoods) {
     return read(id) || remember(localFoods.profileById(id));
   }
 
-  function barcodeId(code) {
-    return /^\d{8,14}$/.test(code) ? 'off:' + code.padStart(14, '0') : null;
-  }
-
-  function barcodeProfile(product) {
-    const id = barcodeId(product.id);
-    return id ? remember({id, source:'Open Food Facts', name:[product.brand, product.name].filter(Boolean).join(' '),
-      url:'https://world.openfoodfacts.org/product/' + product.id, per100:product.per100}) : null;
-  }
-
   function reference(candidate) {
-    if (candidate.source === 'off') return barcodeProfile(candidate);
     const id = String(candidate.id);
-    const bundled = get(`usda:${id}:sr2018-v2`) || get(`usda:${id}:sr2018`);
+    if (candidate.source !== 'usda' || !/^\d+$/.test(id)) return null;
+    const bundled = get(`usda:${id}:sr2018-v2`) || get(`usda:${id}:sr2018`) || get(`usda:${id}:fdc-v2`);
     return bundled || remember({id:`usda:${id}:fdc-v2`, source:'USDA', name:candidate.name, per100:candidate.per100, kcalDerived:candidate.kcalDerived, partial:candidate.partial,
       url:`https://fdc.nal.usda.gov/food-details/${id}/nutrients`});
-  }
-
-  function catalog(item) {
-    if (item.src === 'off') return barcodeProfile({...item, id:item.code});
-    const variant = [item.restaurant, item.name, item.servingG, item.servingTxt, item.per100];
-    const id = 'menu:' + createHash('sha256').update(JSON.stringify(variant)).digest('hex');
-    return remember({id, source:'Restoran menüsü', name:`${item.restaurant} · ${item.name}`, per100:item.per100});
   }
 
   function normalizeDocument(id, data) {
@@ -86,5 +68,5 @@ export function createFoodProfiles(db, localFoods) {
     return data;
   }
 
-  return { get, remember, reference, barcodeProfile, catalog, normalizeDocument };
+  return { get, remember, reference, normalizeDocument };
 }

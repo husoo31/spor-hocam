@@ -1,5 +1,35 @@
 [
   {
+    "id": "usda:450905:fdc-v2",
+    "source": "USDA",
+    "url": "https://fdc.nal.usda.gov/food-details/450905/nutrients",
+    "name": "Tilda Pure Legendary Basmati, çiğ",
+    "referenceName": "Rice, white, basmati, raw",
+    "aliases": ["çiğ basmati pirinç", "çiğ basmati pirinci", "çiğ beyaz basmati pirinç", "kuru basmati pirinci", "kuru basmati pirinç", "basmati pirinç kuru", "çiğ basmati", "çiğ beyaz basmati", "kuru basmati", "çiğ Tilda basmati pirinç", "Tilda çiğ basmati pirinç"],
+    "note": "USDA FoodData Central’daki Tilda kuru basmati etiketi kullanıldı. Marka ve ürün etiketine göre değerler değişebilir",
+    "per100": {"kcal": 356, "protein": 8.89, "carbs": 75.56, "fat": 1.11, "fiber": 2.2, "sugar": 0, "sat": 0, "sodium": 0, "calcium": 0, "iron": 0, "vitC": 0, "chol": 0}
+  },
+  {
+    "id": "usda:586595:fdc-v2",
+    "source": "USDA",
+    "url": "https://fdc.nal.usda.gov/food-details/586595/nutrients",
+    "name": "Kroger Organik Basmati, pişmiş",
+    "referenceName": "Rice, white, basmati, cooked, boiled",
+    "aliases": ["pişmiş basmati pirinç", "pişmiş basmati pirinci", "haşlanmış basmati pirinç", "haşlanmış basmati pirinci", "pişmiş beyaz basmati pirinç", "tuzsuz haşlanmış basmati pirinci", "pişmiş basmati", "haşlanmış basmati"],
+    "note": "USDA FoodData Central’daki suda pişirilmiş basmati kaydı kullanıldı. Emilmiş su miktarı değerleri değiştirebilir",
+    "per100": {"kcal": 148, "protein": 3.52, "carbs": 32.39, "fat": 0, "fiber": 0.7, "sugar": 0, "sat": 0, "sodium": 0, "calcium": 14, "iron": 0, "potassium": 42, "chol": 0}
+  },
+  {
+    "id": "usda:407158:fdc-v2",
+    "source": "USDA",
+    "url": "https://fdc.nal.usda.gov/food-details/407158/nutrients",
+    "name": "Roland Esmer Basmati, çiğ",
+    "referenceName": "Rice, brown, basmati, raw",
+    "aliases": ["çiğ esmer basmati pirinç", "çiğ esmer basmati pirinci", "çiğ kepekli basmati pirinç", "çiğ esmer basmati", "çiğ kepekli basmati", "çiğ Roland esmer basmati pirinç"],
+    "note": "USDA FoodData Central’daki Roland kuru esmer basmati etiketi kullanıldı. Marka ve ürün etiketine göre değerler değişebilir",
+    "per100": {"kcal": 360, "protein": 10, "carbs": 80, "fat": 3, "fiber": 8, "sugar": 0, "sat": 0, "sodium": 0, "calcium": 40, "iron": 2.16, "vitC": 0, "chol": 0}
+  },
+  {
     "id": "cofid:11-857:2021",
     "source": "CoFID",
     "url": "https://www.gov.uk/government/publications/composition-of-foods-integrated-dataset-cofid",

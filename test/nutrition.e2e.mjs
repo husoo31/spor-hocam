@@ -47,7 +47,7 @@ test('Chromium: bileşenler, geçmiş düzeltmesi ve yemek fotoğrafında USDA e
     const date=days=>new Date(Date.now()+days*864e5).toISOString().slice(0,10);
     const today=date(0), yesterday=date(-1), month=d=>'m-'+d.slice(0,7);
     const input='Haşlanmış yumurta (3 sarı + 2 beyaz)';
-    const legacy={v:2,name:input,type:'Öğle',g:180,kcal:279,protein:22.68,carbs:1.98,fat:19.08,chol:1173,conf:'orta',basis:'tahmin'};
+    const legacy={v:2,name:'Çiğ yumurta (3 sarı + 2 beyaz)',type:'Öğle',g:180,kcal:279,protein:22.68,carbs:1.98,fat:19.08,chol:1173,conf:'orta',basis:'tahmin'};
     const oldRice={v:2,name:'Basmati pirinç (çiğ)',type:'Akşam',g:200,kcal:730,protein:14.2,carbs:156,fat:1.4,conf:'düşük',basis:'tahmin'};
     const oldSalt={v:2,name:'Tuz',type:'Akşam',g:2,sodium:750,conf:'düşük',basis:'tahmin'};
     const previous=date(-2),documents={};
@@ -241,17 +241,22 @@ test('Chromium: bileşenler, geçmiş düzeltmesi ve yemek fotoğrafında USDA e
     assert.equal(shortcuts.filter(text=>text.startsWith('Tuz')).length,1);
     assert.equal(shortcuts.filter(text=>text.startsWith('Basmati pirinç')).length,1);
     await js(`Array.from(document.querySelectorAll('[data-a="qadd"]')).find(button=>button.innerText.startsWith('Basmati pirinç')).click()`);
-    const rice=await until(async()=> (await readDay(today))?.meals?.find(item=>item.name===oldRice.name));
-    assert.deepEqual([rice.g,rice.kcal,rice.basis],[150,547.5,'tahmin']);
+    const rice=await until(async()=> (await readDay(today))?.meals?.find(item=>item.foodId==='usda:450905:fdc-v2'));
+    assert.deepEqual([rice.g,rice.kcal,rice.basis],[150,534,'USDA']);
     assert.deepEqual((await readDay(previous)).meals,documents[month(previous)].days[previous].meals);
 
     const existing=(await readDay(today)).meals.length;
     await js(`{const field=document.querySelector('[data-i="mealtype"]');field.value='Akşam';field.dispatchEvent(new Event('input',{bubbles:true}));}`);
-    await fill('15 g zeytin yağı 200 g çiğ pirinç 600 g tavuk göğsü (pişmiş) 90 g yumurta beyazı 2 g tuz');
+    await fill('15 g zeytin yağı 200 g basmati pirinç (çiğ) 600 g tavuk göğsü (pişmiş) 90 g yumurta beyazı 2 g tuz');
     await click('[data-a="analyze"]');
     await until(()=>value('#pg4'));
     assert.deepEqual(await Promise.all(Array.from({length:5},(_,i)=>value('#pg'+i))),['15','200','600','90','2']);
     assert.equal(await js('window.foodAiPrompts.length'),aiCalls);
+    const riceSource=await js("document.querySelectorAll('.pv')[1].innerText");
+    assert.match(riceSource,/712 kcal/);
+    assert.match(riceSource,/güven: yüksek · USDA/);
+    assert.match(riceSource,/Tilda kuru basmati etiketi/);
+    assert.doesNotMatch(riceSource,/Referans değerini kullan/);
     const chickenSource=await js("document.querySelectorAll('.pv')[2].innerText");
     assert.match(chickenSource,/güven: orta · USDA/);
     assert.match(chickenSource,/Pişirme yöntemi belirtilmediği için/);
@@ -259,7 +264,7 @@ test('Chromium: bileşenler, geçmiş düzeltmesi ve yemek fotoğrafında USDA e
     await click('[data-a="padd"]');
     await until(async()=> (await readDay(today)).meals.length===existing+5);
     const dinner=(await readDay(today)).meals.slice(existing);
-    assert.deepEqual(dinner.map(item=>Number(item.kcal.toFixed(2))),[132.6,730,990,46.8,0]);
+    assert.deepEqual(dinner.map(item=>Number(item.kcal.toFixed(2))),[132.6,712,990,46.8,0]);
     assert.deepEqual(dinner.map(item=>item.type),Array(5).fill('Akşam'));
     assert.ok(dinner.every(item=>item.foodId));
     assert.match(dinner[2].note,/derisiz fırın tavuk göğsü referansı/);
@@ -271,16 +276,23 @@ test('Chromium: bileşenler, geçmiş düzeltmesi ve yemek fotoğrafında USDA e
     assert.doesNotMatch(chickenEdit,/Pişirme yöntemi belirtilmediği için/);
     await click('[data-a="medit"][data-ix="'+(existing+1)+'"]');
     await js(`{const form=document.querySelector('[data-f="mupdate"]');form.elements.g.value='300';form.requestSubmit();}`);
-    await until(async()=> (await readDay(today)).meals[existing+1].kcal===1095);
+    await until(async()=> (await readDay(today)).meals[existing+1].kcal===1068);
 
     await click('[data-a="mdel"][data-ix="'+(existing+4)+'"]');
     await until(async()=> (await readDay(today)).meals.length===existing+4);
     await click('[data-a="mundo"]');
     await until(async()=> (await readDay(today)).meals.length===existing+5);
+    await fill('200 g pişmiş basmati pirinç');
+    await click('[data-a="analyze"]');
+    await until(()=>value('#pg0'));
+    assert.match(await js("document.querySelector('#pvs-0').innerText"),/^296 kcal/);
+    assert.match(await js("document.querySelector('.pv').innerText"),/suda pişirilmiş basmati/);
+    assert.equal(await js('window.foodAiPrompts.length'),aiCalls);
+    await click('[data-a="pcancel"]');
     await reload();
     assert.deepEqual((await readDay(today)).meals.slice(existing).map(item=>[item.g,Number(item.kcal.toFixed(2))]),
-      [[15,132.6],[300,1095],[600,990],[90,46.8],[2,0]]);
-    assert.match(await js("document.body.innerText"),/1095/);
+      [[15,132.6],[300,1068],[600,990],[90,46.8],[2,0]]);
+    assert.match(await js("document.body.innerText"),/1068/);
     assert.doesNotMatch(await js("document.body.innerText"),/güven:? (orta|düşük)|Pişirme yöntemi belirtilmediği için/i);
 
     await fill('300 g fırında tavuk göğsü');
