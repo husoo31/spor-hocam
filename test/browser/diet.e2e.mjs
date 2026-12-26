@@ -77,7 +77,7 @@ try {
     if(prompt.includes('yarım yağlı kaşar'))return route.fulfill({status:503,json:{code:'ai_disabled',error:'Yapay zekâ kullanılamıyor.'}});
     const label=images?.length;
     return route.fulfill({json:{json:{items:[{
-      name:label?'Etiketteki besin':'Menemen',g:100,conf:'yüksek',basis:label?'etiket':'tahmin',
+      name:label?'Etiketteki besin':'Menemen',g:100,conf:label?'yüksek':'düşük',confReason:label?undefined:'Menemende yağ ve yumurta miktarı tarife göre çok değişir',basis:label?'etiket':'tahmin',
       per100:{kcal:label?labelCalories:100,protein:5,carbs:20,fat:0},
     }]}}});
   });
@@ -112,7 +112,7 @@ try {
   await analyze.click();
   await estimate.getByText('güven: düşük · tahmin',{exact:true}).waitFor();
   await estimate.getByText('Neden düşük?',{exact:true}).waitFor();
-  await estimate.getByText('Uygun USDA kaydı bulunamadı. Değerler yapay zekâ tahmini.',{exact:true}).waitFor();
+  await estimate.getByText('Menemende yağ ve yumurta miktarı tarife göre çok değişir. USDA’da eşleşen kayıt bulunamadı. Değerler yapay zekâ tahmini.',{exact:true}).waitFor();
   assert.equal(aiCalls,2);
   await page.locator('[data-a=pcancel]').click();
   await mealText.fill('40 g yarım yağlı kaşar');

@@ -18,6 +18,34 @@ ok(st.foods > 7000 && /USDA/.test(st.source), `yerel tablo yüklendi: ${st.foods
 const missing = ALIASES.filter(a => !L.findFood(a.q)).map(a => a.k[0]);
 ok(missing.length === 0, `tüm ${ALIASES.length} Türkçe eşleme gerçek bir USDA kaydına çözülüyor` + (missing.length ? ' → eksik: ' + missing.join(', ') : ''));
 
+/* ---- Türk mutfağı eşlemeleri (sıkı mod): hepsi USDA kaydına bağlanır; değerler USDA'dan elle doğrulandı ---- */
+{
+  const keys = new Map(), dup = [];
+  for (const a of ALIASES) for (const k of a.k) { const n = norm(k); if (keys.has(n) && keys.get(n) !== a) dup.push(n); keys.set(n, a); }
+  ok(dup.length === 0, 'Türkçe eşleme anahtarları yinelenmiyor (sonraki öncekini sessizce ezmesin)' + (dup.length ? ': ' + dup.join(', ') : ''));
+  // [yazı, beklenen kcal, güven, USDA açıklamasında geçmesi gereken parça]
+  const cases = [
+    ['200 g levrek', 248, 'yüksek', 'sea bass'], ['100 g taze fasulye', 35, 'yüksek', 'snap, green'], ['100 g yeşil mercimek', 116, 'yüksek', 'Lentils'],
+    ['100 g kuskus', 112, 'yüksek', 'Couscous'], ['150 g morina', 158, 'yüksek', 'cod'], ['50 g un', 182, 'yüksek', 'Wheat flour'],
+    ['100 g tofu', 144, 'yüksek', 'Tofu'], ['100 g ahtapot', 164, 'yüksek', 'octopus'], ['150 g mango', 90, 'yüksek', 'Mangos'],
+    ['30 g chia', 146, 'yüksek', 'chia'], ['200 g tatlı patates', 180, 'yüksek', 'Sweet potato'],
+    ['100 g hamsi', 131, 'orta', 'anchovy'],          // çiğ kayıt, notla bildirilir
+    ['1 yemek kaşığı pekmez', 58, 'orta', 'Molasses'], // yaklaşık karşılık, notla bildirilir
+    ['30 g tahin helvası', 141, 'orta', 'halavah'], ['1 bardak badem sütü', 33, 'orta', 'almond milk'],
+    ['1 adet kruvasan', 231, 'orta', 'Croissants'],    // adet gramajı varsayım
+  ];
+  for (const [text, kcal, conf, part] of cases) {
+    const r = L.estimate(text, { strict: true }), it = r.items[0];
+    ok(it && !r.remaining.length && near(it.per100.kcal * it.g / 100, kcal, 2) && it.conf === conf && it.src.name.includes(part),
+      `eşleme: "${text}" → ~${kcal} kcal, güven ${conf}` + (it ? '' : ' (çözülmedi)') + (it && it.conf !== conf ? ` [gerçek: ${it.conf}]` : ''));
+  }
+  const hamsi = L.estimate('100 g hamsi', { strict: true }).items[0], pekmez = L.estimate('1 yemek kaşığı pekmez', { strict: true }).items[0];
+  ok(/kızartıldıysa/.test(hamsi.note) && /en yakın/.test(pekmez.note), 'yaklaşık karşılıklarda neden "orta" olduğu not olarak yazılı');
+  // değer uydurulmaz: USDA'da birebir karşılığı olmayanlar yine bulunamadı olarak kalır (yapay zekâya gider)
+  for (const t of ['200 g ayran', '1 simit', '1 porsiyon menemen', '1 kase mercimek çorbası', '1 porsiyon iskender', '30 g whey protein'])
+    ok(L.estimate(t, { strict: true }).items.length === 0, `uydurma yok: "${t}" yerelde çözülmüyor, yapay zekâya kalıyor`);
+}
+
 /* ---- yazı çözümleme ---- */
 ok(norm('Izgara TAVUK Göğsü') === 'izgara tavuk gogsu', 'Türkçe karakterler ve büyük harf düzeltildi');
 ok(JSON.stringify(parseSegments('2 yumurta, 1 dilim ekmek ve süt + bal')) === JSON.stringify(['2 yumurta', '1 dilim ekmek', 'süt', 'bal']), 'metin kalemlere bölündü (virgül, "ve", "+")');

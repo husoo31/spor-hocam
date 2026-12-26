@@ -78,5 +78,26 @@ ok(/AUTH\.config&&AUTH\.config\.chat===false\)return/.test(src), 'sohbet kapalı
 ok(/name="chatEnabled"/.test(src) && /chatEnabled:fd\.get\('chatEnabled'\)==='on'/.test(src), 'yönetim panelinde sohbet aç/kapa düğmesi var ve kaydediliyor');
 ok(/if\(me&&me\.config\)AUTH\.config=me\.config/.test(src), 'ayar kaydedilince sohbet durumu hemen yenileniyor');
 
+// 9) Yemek güveni: model kendi güvenini ve nedenini bildirir; referanssız tahmin sabit "düşük" olmaz
+ok(/function foodPrompt[\s\S]*?confReason[\s\S]*?function auditPrompt/.test(src), 'yemek isteminde model güven (conf) ve gerekçe (confReason) bildirmeye zorlanıyor');
+ok(/function auditPrompt[\s\S]*?confReason[\s\S]*?const MICRO_KEYS/.test(src), 'denetim isteminde de güven gerekçesi gözden geçiriliyor');
+ok(/FOOD_DRAFT_FIELDS=new Set\([^)]*'confReason'/.test(src), "confReason alanı model cevabından süzülürken atılmıyor");
+ok(!/conf:readable&&item\.conf!=='düşük'\?'orta':'düşük',/.test(src), 'referanssız kalemde güven artık sabit "düşük" değil');
+{
+  const fn = name => { const m = new RegExp('function ' + name + '\\([^)]*\\)\\{[\\s\\S]*?\\n\\}').exec(src); return m && m[0]; };
+  const est = fn('estimateConf'), rsn = fn('aiReasonText');
+  ok(!!est && !!rsn, 'güven yardımcıları bulundu');
+  if (est && rsn) {
+    const levels = /const CONF_LEVELS=[^;]+;/.exec(src)[0];
+    const run = new Function(levels + est + rsn + 'return {estimateConf,aiReasonText}')(), E = run.estimateConf, R = run.aiReasonText;
+    ok(E('düşük') === 'düşük' && E('orta') === 'orta', 'modelin düşük/orta güveni aynen korunuyor');
+    ok(E('yüksek') === 'orta', 'kaynaksız tahmin "yüksek" olamaz, en çok "orta"');
+    ok(E(undefined) === 'düşük' && E('bilmiyorum') === 'düşük' && E('') === 'düşük' && E(null) === 'düşük', 'geçersiz ya da eksik güven değeri dürüstçe "düşük"');
+    ok(R('  Yağ   miktarı \n değişir ') === 'Yağ miktarı değişir' && R('  ') === '' && R('a') === '' && R(null) === '', 'gerekçe metni temizleniyor, boş ya da çok kısa olan atılıyor');
+    const long = R('kelime '.repeat(60));
+    ok(long.length <= 171 && long.endsWith('…') && !/\s…$/.test(long), 'çok uzun gerekçe kelime sınırında kısaltılıyor');
+  }
+}
+
 console.log(`\n${pass} geçti, ${fail} başarısız`);
 process.exit(fail ? 1 : 0);

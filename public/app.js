@@ -1018,13 +1018,17 @@ Kurallar:
 4. Markalı ürünse bilinen etiket değerlerini kullan; bilmiyorsan benzer ürünün tipik değerleriyle tahmin et ve conf="düşük" yap.
 5. Değerler 100 g başınadır. Mikro besin değerlerini yalnızca etikette okunuyorsa ya da kaynakta bildiriliyorsa doldur. Diğerlerini null bırak. Kolesterol mg, selenyum ve D vitamini mcg cinsindendir. Retinol, folik asit, eklenmiş niasin ve sentetik E için formun açıkça yazılması gerekir. Yumurta akı, sarısı ve tam yumurtayı ayrı kalemlerde tut ve belirtilen gramajları aynen koru.
 6. İç tutarlılık: kcal ≈ 4×protein + 4×karbonhidrat + 9×yağ (±%10); sat+mono+poly ≤ fat; sugar ≤ carbs; fiber ≤ carbs.
-7. conf: "yüksek" (kullanıcının rakamı, etiket ya da çok bilinen standart besin), "orta", "düşük" (belirsiz ürün veya porsiyon). basis: "kullanıcı", "etiket", "veri tabanı" ya da "tahmin".
+7. conf (güven) ve confReason (gerekçe): HER kalem için kendi tahminine ne kadar güvendiğini dürüstçe değerlendir ve nedenini "confReason" alanına tek kısa Türkçe cümleyle yaz (en fazla 140 karakter, kalem adını tekrar etme).
+   - "yüksek": besin ve hazırlama şekli net, standart bir besin ve değerleri iyi biliyorsun (örn. "Haşlanmış yumurta, standart değer").
+   - "orta": besin tanınıyor ama porsiyon, hazırlama şekli, tarif ya da marka kısmen belirsiz; gerçek değer makul bir aralıkta oynayabilir (örn. "Porsiyon yazılmadığı için tipik porsiyon varsayıldı").
+   - "düşük": ev yapımı/restoran yemeği gibi tarife göre çok değişen, tanımadığın ya da markasını bilmediğin ürün, görsel tahmin ya da gerçekten emin olmadığın değerler (örn. "Menemende yağ ve yumurta miktarı tarife göre çok değişir").
+   Abartma ve küçültme: gerçekten emin olduğunda "orta"yı, emin olmadığında "yüksek"i seçme. Orta ve düşükte confReason şart; "yüksek"te kısa bir gerekçe yeter. basis: "kullanıcı", "etiket", "veri tabanı" ya da "tahmin".
 8. "search": USDA FoodData Central'da aranacak İngilizce, GENEL (markasız) besin adı; pişirme halini ekle (örn. "chicken breast cooked roasted", "rice white cooked", "egg whole boiled", "olive oil", "lentils cooked boiled"). Türk yemekleri ve karışık yemekler (menemen, mantı, lahmacun, çorba, börek vb.) ya da markalı ürünler için null yaz. "brand": markalı paketli ürünse marka ve ürün adı (örn. "Ülker Çikolatalı Gofret"), değilse null. "barcode": kullanıcı barkod numarası yazdıysa rakamları, yoksa null.
 9. İçeceklerde (enerji içeceği, kola, gazoz, meyve suyu, süt, ayran, kahve, çay vb.) değerler 100 ml başınadır ve "g" alanına yazılan hacmi ml olarak aynen yaz (250 ml → 250; 1 kutu → kutu boyu, örn. 330/500; 1 su bardağı → 200). Markanın çeşidini ayırt et: şekerli ile şekersiz/zero/light/ultra aynı değildir (şekersiz içecek ≈ 0-5 kcal/100 ml; şekerli kola/enerji içeceği ≈ 40-47 kcal/100 ml). Enerji içeceğinde kafein miktarını note'a yaz.
 ${imgTxt}${mealTxt}
 ${knownNames.length?`Şu kalemlerin besin değerleri zaten referanstan bulundu: ${JSON.stringify(knownNames)}. Bu kalemlerde yalnızca adını ve porsiyon gramajını ver, per100 alanını boş bırak.`:''}
 Anahtarlar ve birimler: ${KEYDOC}.
-Sadece JSON döndür: {"items":[{"name":"kısa Türkçe ad","qty":"yazılan porsiyon","g":0,"conf":"orta","basis":"veri tabanı","note":"varsa kısa uyarı","gLow":0,"gHigh":0,"search":"chicken breast cooked roasted","brand":null,"barcode":null,"per100":{"kcal":0,"protein":0}}]} (per100 içinde yukarıdaki tüm anahtarlar bulunmalı).
+Sadece JSON döndür: {"items":[{"name":"kısa Türkçe ad","qty":"yazılan porsiyon","g":0,"conf":"orta","confReason":"güvenin nedeni, kısa","basis":"veri tabanı","note":"varsa kısa uyarı","gLow":0,"gHigh":0,"search":"chicken breast cooked roasted","brand":null,"barcode":null,"per100":{"kcal":0,"protein":0}}]} (per100 içinde yukarıdaki tüm anahtarlar bulunmalı).
 
 Yazılan: ${txt||(nMeal&&!nLabel?'(yazı yok, yemek fotoğrafına bak)':'(yazı yok, etiket fotoğrafına bak)')}`;
 }
@@ -1034,14 +1038,26 @@ function auditPrompt(txt,items,nMeal){
 (2) 100 g tahmini, verilen ürün ve hazırlanma şekliyle uyumlu mu? Sık hatalar: pişmiş-çiğ karışması, eklenen yağ/şeker/sosun unutulması, mg-mcg birim hatası.
 (3) kcal ≈ 4×protein + 4×karbonhidrat + 9×yağ (±%10).
 (4) Kullanıcının yazdığı rakamlar korunmuş mu?
-(5) Kalem sayısını DEĞİŞTİRME: yalnızca verilen kalemleri kontrol et ve aynı sayıda kalem döndür.${nMeal?'\n(6) Ekte yemek fotoğrafı var: gramajları fotoğraftaki tabak/kap ve referans nesnelerle karşılaştır; gerçekçi değilse düzelt ve gLow/gHigh aralığını koru ya da güncelle.':''}
+(5) Kalem sayısını DEĞİŞTİRME: yalnızca verilen kalemleri kontrol et ve aynı sayıda kalem döndür.${nMeal?'\n(7) Ekte yemek fotoğrafı var: gramajları fotoğraftaki tabak/kap ve referans nesnelerle karşılaştır; gerçekçi değilse düzelt ve gLow/gHigh aralığını koru ya da güncelle.':''}
+(6) "conf" (yüksek/orta/düşük) ve "confReason" (güvenin nedeni, tek kısa Türkçe cümle) alanlarını da gözden geçir: bir değeri düzelttiysen ya da güven gerçeği yansıtmıyorsa ikisini birlikte güncelle; orta/düşükte confReason boş kalmasın.
 Emin olmadığın değeri değiştirme. Kesin bilmediğin mikro besin için null kullan.
-Aynı şemayla düzeltilmiş JSON döndür ve "changes" dizisine kısa Türkçe notlar ekle (değişiklik yoksa boş dizi): {"items":[{"name":"","qty":"","g":0,"conf":"","basis":"","note":"","per100":{}}],"changes":["Pilav gramajı 300'den 200 g'a çekildi"]}
+Aynı şemayla düzeltilmiş JSON döndür ve "changes" dizisine kısa Türkçe notlar ekle (değişiklik yoksa boş dizi): {"items":[{"name":"","qty":"","g":0,"conf":"","confReason":"","basis":"","note":"","per100":{}}],"changes":["Pilav gramajı 300'den 200 g'a çekildi"]}
 
 Kullanıcı yazısı: ${txt}
 Asistanın JSON'u: ${JSON.stringify({items})}`;
 }
 const MICRO_KEYS=GROUPS.flatMap(g=>g[1]);
+/* Referanssız (yapay zekâ tahmini) kalemin güveni: modelin kendi değerlendirmesi. Kaynaksız tahmin "yüksek" olamaz (en çok "orta"); geçersiz/boş değerde dürüst varsayılan "düşük". */
+const CONF_LEVELS=['yüksek','orta','düşük'];
+function estimateConf(given){
+  if(!CONF_LEVELS.includes(given))return 'düşük';
+  return given==='yüksek'?'orta':given;
+}
+function aiReasonText(raw){
+  const text=String(raw??'').replace(/\s+/g,' ').trim();
+  if(text.length<4)return '';
+  return text.length>170?text.slice(0,167).replace(/\s+\S*$/,'')+'…':text;
+}
 function toPreviewFood(i){
   const parsedGrams=quantity(i.g);
   const g=parsedGrams||100;
@@ -1064,7 +1080,14 @@ function toPreviewFood(i){
   if(conf==='yüksek'&&(photo||i.inferredReference||!parsedGrams||energy?.flagged||incomplete))conf='orta';
   if(conf!=='düşük'&&incomplete)flags.unshift('Bazı temel besin değerleri eksik. Etiketi veya kaynağı kontrol et.');
   const basis=useRef?ref.source:(i.basis||'tahmin');
-  return {name:String(i.name),qty:String(i.qty||''),g,range,photo,conf,basis,note:String(i.note||''),flags,per100,confidenceReason:i.confidenceReason,
+  const estimated=!useRef&&['tahmin','fotoğraf'].includes(basis);
+  const aiReason=estimated?aiReasonText(i.confReason):'';
+  // Referanssız tahminde neden: modelin gerekçesi + kaynağın durumu. Model "yüksek" dediyse ama kaynaksız olduğu için indirildiyse bunu da söyle.
+  const sourceNote=i.referenceUnavailable?'Besin kaynağına ulaşılamadı.'
+    :i.confCapped?'USDA’da eşleşen kayıt bulunamadığı için güven “orta”dan yüksek olamaz.':'USDA’da eşleşen kayıt bulunamadı.';
+  const confidenceReason=i.confidenceReason||(estimated&&conf!=='yüksek'&&(aiReason||conf==='orta')
+    ?`${(aiReason||'Yapay zekâ güvenin nedenini belirtmedi').replace(/[.…]?$/,'.')} ${sourceNote} Değerler yapay zekâ tahmini.`:undefined);
+  return {name:String(i.name),qty:String(i.qty||''),g,range,photo,conf,basis,note:String(i.note||''),flags,per100,confidenceReason,
     invalidGrams:!parsedGrams,gramsInput:parsedGrams?undefined:String(i.g??''),inferredReference:i.inferredReference,
     energyMismatch:energy?.flagged,referenceUnavailable:i.referenceUnavailable,
     n:portionNutrition(per100,g),saved:false,ref,useRef,foodId:useRef?ref.id:(i.foodId||null),nutritionTrace:trace,nutritionPartial:useRef?ref.partial:i.nutritionPartial,
@@ -1075,7 +1098,7 @@ function withRef(item,result,exactInput){
   if(!ref||result.ref.accepted!==true)return item;
   return {...item,ref,useRef:true,inferredReference:!exactInput,note:result.ref.note||''};
 }
-const FOOD_DRAFT_FIELDS=new Set(['name','qty','g','conf','basis','note','gLow','gHigh','search','brand','per100']);
+const FOOD_DRAFT_FIELDS=new Set(['name','qty','g','conf','confReason','basis','note','gLow','gHigh','search','brand','per100']);
 function foodDraft(item){
   return Object.fromEntries(Object.entries(item).filter(([key])=>FOOD_DRAFT_FIELDS.has(key)));
 }
@@ -3196,8 +3219,8 @@ const A={
         if(S.prefs.precise&&!labelImgs.length&&need.length){
           try{
             const sub=need.map(ix=>{
-              const {name,qty,g,gLow,gHigh,conf,basis,note,per100}=items[ix];
-              return {name,qty,g,gLow,gHigh,conf,basis,note,per100};
+              const {name,qty,g,gLow,gHigh,conf,confReason,basis,note,per100}=items[ix];
+              return {name,qty,g,gLow,gHigh,conf,confReason,basis,note,per100};
             });
             const audit=await askJson(auditPrompt(txt,sub,withMealPhoto?mealImgs.length:0),withMealPhoto?{modelTier:'complex',images:mealImgs.map(x=>x.blob)}:{modelTier:'default'});
             const reviewed=(audit.items||[]).filter(i=>i&&i.name).map(foodDraft);
@@ -3218,7 +3241,8 @@ const A={
           return toPreviewFood({
             ...item,basis:label?'etiket okuma':photo?'fotoğraf':'tahmin',
             referenceUnavailable:item.referenceUnavailable||failedReferences.has(recorded),
-            conf:readable&&item.conf!=='düşük'?'orta':'düşük',
+            conf:label?(readable&&item.conf!=='düşük'?'orta':'düşük'):estimateConf(item.conf),
+            confCapped:!label&&item.conf==='yüksek',
           });
         }));
       }
