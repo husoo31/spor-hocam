@@ -12,10 +12,22 @@ const A = m.exports;
 const weeklyInput={currentWeights:[79,79.2,79.1],previousWeights:[80,80.2,80.1],currentFoodDays:6,previousFoodDays:5,target:75,currentKcal:2200,tdee:2600,bmr:1700};
 const weekly=A.weeklyCalorieReview(weeklyInput);
 ok(weekly && Math.abs(weekly.current-79.1)<0.001 && Math.abs(weekly.change+1)<0.001, 'haftalık tartı ortalamaları ve değişim');
-ok(Math.abs(weekly.proposed-weeklyInput.currentKcal)<=150, 'haftalık öneri 150 kcal ile sınırlı');
+ok(Math.abs(weekly.proposed-2056)<=2 && !weekly.adjust.limited, 'haftalık öneri formülden doğrudan gelir (tarihsiz: orta hız, ≈2056 kcal)');
+ok(A.weeklyCalorieReview({...weeklyInput,currentKcal:3000}).proposed===weekly.proposed, 'tek değerlendirmede büyük sıçrama sınırlanmaz: mevcut hedeften bağımsız aynı sonuç (3000 → ' + weekly.proposed + ')');
+{
+  const dated=A.weeklyCalorieReview({...weeklyInput,targetDate:'2026-11-11',today:'2026-10-14'}); // 4 hafta: (79,1-75)/4 ≈ 1,03 kg/hafta
+  ok(Math.abs(dated.proposed-1473)<=3 && dated.adjust.aggressive, 'hedef tarih verilince haftalık öneri o tarihe göre doğrudan ayarlanır (≈1473 kcal) ve agresif diye uyarılır');
+  const behind=A.weeklyCalorieReview({...weeklyInput,currentWeights:[80,80.2,80.1],targetDate:'2026-11-11',today:'2026-10-14'});
+  ok(behind.proposed<dated.proposed, 'geride kalınca (kalan kilo arttı) açık büyür, kalori düşer');
+}
 ok(A.weeklyCalorieReview({...weeklyInput,currentWeights:[79,79.2]})===null && A.weeklyCalorieReview({...weeklyInput,previousFoodDays:4})===null, 'eksik tartı veya yemek kaydıyla öneri yok');
 ok(A.weeklyCalorieReview({...weeklyInput,target:79.1}).reached, 'haftalık ortalamada hedefe ulaşma tespit edilir');
-ok(A.weeklyCalorieReview({...weeklyInput,currentWeights:[78,78,78],currentKcal:2400}).proposed>=2400, 'hızlı kayıpta kalori daha fazla düşürülmez');
+{
+  const r=A.weeklyCalorieReview({...weeklyInput,currentWeights:[78,78,78],currentKcal:2400});
+  ok(r.rapidLoss && r.proposed===r.calculated && r.proposed<2400, 'hızlı kayıpta hesap sınırlanmaz (yalnızca rapidLoss uyarısı işaretlenir)');
+}
+ok(A.weeklyCalorieReview({...weeklyInput,currentKcal:500})!==null && A.weeklyCalorieReview({...weeklyInput,currentKcal:499})===null, 'mevcut hedef 500 kcal olsa da haftalık değerlendirme çalışır (alt teknik sınır 500)');
+ok(A.weeklyCalorieReview({...weeklyInput,tdee:1100,bmr:900,targetDate:'2026-10-20',today:'2026-10-14'}).proposed===500, 'imkânsız tarihte öneri teknik alt sınıra (500) çekilir');
 ok(Math.abs(A.bodyFatBmr(80, 20) - 1752.4) < 0.01, 'yağ oranından yağsız kütleye göre bazal harcama');
 ok(A.bodyFatBmr(80, 30) < A.bodyFatBmr(80, 20), 'yağ oranı artınca yağsız kütle tahmini azalır');
 ok(A.bodyFatBmr(80, 0) === null && A.bodyFatBmr(80, 71) === null && A.bodyFatBmr(0, 20) === null, 'geçersiz yağ oranı ve kilo reddedilir');
@@ -55,17 +67,22 @@ ok(A.weightGoal({ cur: 0, target: 80 }) === null, 'kilo yoksa hesap yok');
 // hedef kiloya göre günlük kalori
 const T = { today: '2026-10-14', tdee: 3000, bmr: 1900 };
 let c = A.calorieAdjust({ ...T, weight: 90, target: 96, targetDate: '2026-10-31', goal: 'bulk' });
-ok(c.dir === 'bulk' && c.capped && c.needed > 2.4, 'ekran görüntüsü: 90→96 kg, 17 günde = 2,5 kg/hafta isteniyor → güvenli sınırda kalır (capped)');
-ok(c.delta > 0 && c.delta <= 600 && c.kcal === 3000 + c.delta, 'kalori fazlası %20 TDEE (600 kcal) ile sınırlı: +' + c.delta);
-ok(Math.abs(c.rate - 0.45) < 0.06 && c.weeks > 12 && c.weeks < 16 && /^2027-0[12]/.test(c.eta), 'güvenli hızla ≈ 13 hafta, ETA ' + c.eta);
+ok(c.dir === 'bulk' && c.aggressive && c.needed > 2.4, 'ekran görüntüsü: 90→96 kg, 17 günde = 2,5 kg/hafta isteniyor → agresif diye işaretlenir');
+ok(c.delta === 2717 && c.kcal === 5717 && !c.limited, 'tarih için gereken fazla sınırlanmadan yazılır: +' + c.delta + ' kcal (TDEE\'nin %20\'siyle kısılmaz)');
+ok(Math.abs(c.rate - c.needed) < 0.01 && c.weeks < 2.6 && /^2026-10-3|^2026-11-0/.test(c.eta), 'hız = tarihin gerektirdiği hız, ETA tarihe oturur: ' + c.eta);
+ok(A.calorieWarnings(c).length === 1 && /haftada 2,47 kg/.test(A.calorieWarnings(c)[0]), 'yalnızca uyarı üretilir: ' + A.calorieWarnings(c)[0]);
 c = A.calorieAdjust({ ...T, weight: 90, target: 80, targetDate: '2027-03-01', goal: 'keep' });
-ok(c.dir === 'cut' && !c.capped && c.delta < 0 && c.delta > -700, '90→80 kg, 20 haftada: makul açık ' + c.delta + ' kcal (yön hedeften gelir, seçili hedef "koru" olsa bile)');
+ok(c.dir === 'cut' && !c.aggressive && A.calorieWarnings(c).length === 0 && c.delta < 0 && c.delta > -700, '90→80 kg, 20 haftada: makul açık ' + c.delta + ' kcal (yön hedeften gelir, seçili hedef "koru" olsa bile)');
 c = A.calorieAdjust({ ...T, weight: 90, target: 80, targetDate: '2026-11-14', goal: 'cut' });
-ok(c.capped && c.delta >= -750 && c.rate <= 0.9 + 1e-9, 'çok kısa tarihte açık güvenli sınırla (≤ %1/hafta ve ≤ %25 TDEE): ' + c.delta);
-c = A.calorieAdjust({ ...T, tdee: 2000, bmr: 1900, weight: 90, target: 80, targetDate: '2026-11-14' });
-ok(c.kcal === 1900, 'kalori bazal metabolizmanın altına inmez');
-c = A.calorieAdjust({ ...T, tdee: 2000, bmr: 1900.4, weight: 90, target: 80, targetDate: '2026-11-14' });
-ok(c.kcal === 1901 && c.delta === -99, 'kesirli BMR alt sınırı aşağı yuvarlanmaz');
+ok(c.aggressive && c.delta === -2483 && c.kcal === 517 && c.belowBmr && c.veryLow && !c.limited, 'çok kısa tarihte açık kısılmaz: 517 kcal yazılır, yalnızca uyarılır (bazal altı, çok düşük, agresif): ' + c.delta);
+ok(A.calorieWarnings(c).length === 2 && /çok düşük/.test(A.calorieWarnings(c)[0]) && /haftada/.test(A.calorieWarnings(c)[1]), 'çok düşük + agresif hız uyarıları (bazal-altı uyarısı çok düşükle birleşir)');
+c = A.calorieAdjust({ ...T, tdee: 2000, bmr: 1900, weight: 90, target: 80, targetDate: '2026-12-05' });
+ok(c.kcal === 520 && c.belowBmr && !c.limited, '"500 kaloriyse 500 yazsın": bazalın (1900) çok altında olsa da 520 kcal yazılır, bazale yükseltilmez');
+c = A.calorieAdjust({ ...T, tdee: 2000, bmr: 1900, weight: 90, target: 80, targetDate: '2026-11-03' });
+ok(c.kcal === 500 && c.limited && c.rawKcal === -1850 && /500 kcal yazıldı/.test(A.calorieWarnings(c)[0]), 'imkânsız tarihte yalnızca teknik alt sınır (500 kcal) uygulanır ve bu da uyarılır');
+c = A.calorieAdjust({ ...T, tdee: 5500, weight: 70, target: 100, targetDate: '2026-10-21', goal: 'bulk' });
+ok(c.kcal === 6000 && c.limited && /6000 kcal yazıldı/.test(A.calorieWarnings(c)[0]), 'çok yüksek hesapta teknik üst sınır (6000 kcal) uygulanır ve uyarılır');
+ok(A.calorieWarnings(null).length === 0 && A.calorieWarnings({ target: false }).length === 0, 'hedef yoksa uyarı yok');
 c = A.calorieAdjust({ ...T, tdee: 2500, weight: 90, target: 89, targetDate: '2027-10-14' });
 ok(c.delta === -21 && c.needed === 7/365, 'uzak hedef tarihi gereksiz büyük kalori açığı üretmez');
 c = A.calorieAdjust({ ...T, weight: 90, target: 89, targetDate: '2027-02-30' });

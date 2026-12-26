@@ -90,29 +90,29 @@
 
   /* ---------- hedef kiloya göre günlük kalori ----------
      Hedef kilo (ve varsa tarih) → haftalık hız → günlük kalori açığı/fazlası (1 kg ≈ 7700 kcal).
-     Hız güvenli sınırlarda tutulur: verirken en çok %1, alırken en çok %0,5 vücut ağırlığı / hafta; günlük açık en çok TDEE'nin %25'i (ve 1000 kcal),
-     fazla en çok %20'si. Kalori bazal metabolizmanın altına inmez. Hedef yoksa eski davranış: yağ yakma -%20 (en çok 500), kas +300. */
+     Tarih verilmişse kalori O TARİHE göre doğrudan hesaplanır; "güvenli hız" (verirken %1, alırken %0,5 vücut ağırlığı / hafta) ya da bazal metabolizma
+     diye KISILMAZ, yalnızca UYARILIR (calorieWarnings). Tek sınır teknik: `KCAL_MIN`–`KCAL_MAX` dışındaki sonuçlar (negatif/anlamsız kalori) bu aralığa çekilir ve bu da uyarılır.
+     Hedef yoksa eski davranış: yağ yakma -%20 (en çok 500), kas +300. */
+  const KCAL_MIN = 500, KCAL_MAX = 6000;
   function bodyFatBmr(weight, fatPercent) {
     weight = num(weight); fatPercent = num(fatPercent);
     if (!(weight >= 20 && weight <= 400 && fatPercent > 0 && fatPercent <= 70)) return null;
     return 370 + 21.6 * weight * (1 - fatPercent / 100);
   }
   // İki tam haftanın en az üç tartısı ve beş beslenme günü yoksa öneri üretilmez.
-  function weeklyCalorieReview({ currentWeights, previousWeights, currentFoodDays, previousFoodDays, target, currentKcal, tdee, bmr, goal }) {
+  function weeklyCalorieReview({ currentWeights, previousWeights, currentFoodDays, previousFoodDays, target, targetDate, today, currentKcal, tdee, bmr, goal }) {
     const valid = a => (Array.isArray(a) ? a : []).map(num).filter(x => x >= 20 && x <= 400);
     const a=valid(currentWeights), b=valid(previousWeights);
     target=num(target); currentKcal=num(currentKcal); tdee=num(tdee); bmr=num(bmr);
-    if(a.length<3||b.length<3||num(currentFoodDays)<5||num(previousFoodDays)<5||!target||currentKcal<1000||currentKcal>6000||tdee<1000||bmr<=0)return null;
+    if(a.length<3||b.length<3||num(currentFoodDays)<5||num(previousFoodDays)<5||!target||currentKcal<KCAL_MIN||currentKcal>KCAL_MAX||tdee<1000||bmr<=0)return null;
     const avg=x=>x.reduce((sum,v)=>sum+v,0)/x.length, current=avg(a), previous=avg(b);
     const reached=Math.abs(current-target)<=0.2||(previous-target)*(current-target)<=0||(goal==='cut'&&current<=target)||(goal==='bulk'&&current>=target)||goal==='keep';
-    let calculated=reached?Math.round(tdee):calorieAdjust({weight:current,target,tdee,bmr,goal:current>target?'cut':'bulk'}).kcal;
-    const rapidLoss=current-previous < -previous*0.01;
-    // Tek haftalık hızlı kayıpta daha fazla kısıtlama önermemek için mevcut hedefi taban al.
-    if(rapidLoss&&!reached)calculated=Math.max(currentKcal,calculated);
-    // Tek gözden geçirmede büyük sıçramaları önle; mevcut hedef zaten bazalın altındaysa düşürme.
-    const low=Math.max(1000,Math.min(currentKcal,bmr),currentKcal-150),high=Math.min(6000,currentKcal+150);
-    const proposed=Math.round(clamp(calculated,low,Math.max(low,high)));
-    return {current,previous,change:current-previous,reached,rapidLoss,proposed,calculated};
+    // Haftalık ortalama kiloya ve KALAN güne göre yeniden hesaplanır: geride kalındıysa açık büyür, öndeyse küçülür. Hedef tarihi varsa o tarihe göre.
+    const adjust=reached?null:calorieAdjust({weight:current,target,targetDate,today,tdee,bmr,goal:current>target?'cut':'bulk'});
+    const calculated=reached?Math.round(tdee):adjust.kcal;
+    const rapidLoss=current-previous < -previous*0.01; // yalnızca bilgi/uyarı; hesabı sınırlamaz
+    const proposed=Math.round(clamp(calculated,KCAL_MIN,KCAL_MAX));
+    return {current,previous,change:current-previous,reached,rapidLoss,proposed,calculated,adjust};
   }
   function calorieAdjust({ weight, target, targetDate, today, tdee, bmr, goal }) {
     weight = num(weight); target = num(target); tdee = num(tdee); bmr = num(bmr);
@@ -124,19 +124,36 @@
       return {target:false,dir:goal || 'keep',delta:kcal-Math.round(tdee),rate:Math.abs(kcal-tdee)*7/7700,kcal};
     }
     const diff = target - weight, loss = diff < 0, remaining = Math.abs(diff);
-    const maxRate = weight * (loss ? 0.01 : 0.005), mid = weight * (loss ? 0.00625 : 0.00375);
+    const safeRate = weight * (loss ? 0.01 : 0.005), mid = weight * (loss ? 0.00625 : 0.00375);
     const days = (dayTime(targetDate) - dayTime(today)) / DAY;
     let needed;
     if (days > 0) needed = remaining * 7 / days;
-    const desiredRate = needed !== undefined ? Math.min(needed, maxRate) : mid;
-    const delta = Math.min(desiredRate * 7700 / 7, loss ? Math.min(tdee * 0.25, 1000) : tdee * 0.2);
-    const kcal = floor(loss ? Math.ceil(tdee - delta) : Math.floor(tdee + delta));
+    const desiredRate = needed !== undefined ? needed : mid; // tarih varsa tam o hız; kısıtlanmaz
+    const delta = desiredRate * 7700 / 7;
+    const raw = loss ? Math.ceil(tdee - delta) : Math.floor(tdee + delta);
+    const kcal = Math.min(KCAL_MAX, Math.max(KCAL_MIN, raw));
     const rate = Math.max(0,loss ? tdee - kcal : kcal - tdee)*7/7700;
-    const out = {target:true,dir:loss?'cut':'bulk',remaining,delta:kcal-Math.round(tdee),rate,kcal,weeks:rate>0?remaining/rate:null};
+    const out = {target:true,dir:loss?'cut':'bulk',remaining,delta:kcal-Math.round(tdee),rate,kcal,weeks:rate>0?remaining/rate:null,safeRate,bmr:Math.round(bmr)||0};
     if (out.weeks) out.eta = forecastDate(today,out.weeks);
-    if (needed !== undefined) { out.needed = needed; out.capped = needed > rate * 1.05; }
+    if (needed !== undefined) { out.needed = needed; out.aggressive = needed > safeRate; }
+    if (kcal !== raw) { out.limited = true; out.rawKcal = raw; } // teknik sınıra çekildi: tarihe yetişilemez
+    if (bmr > 0 && kcal < bmr) out.belowBmr = true;
+    if (loss && kcal < 1200) out.veryLow = true;
     if (days <= 0) out.pastDue = true;
     return out;
+  }
+  // Sınırlamak yerine uyarı: calorieAdjust sonucundan okunur Türkçe uyarı cümleleri (boş dizi = uyarı yok)
+  function calorieWarnings(c) {
+    if (!c || !c.target) return [];
+    const f = x => String(Math.round(x * 100) / 100).replace('.', ',');
+    const w = [];
+    if (c.limited) w.push(c.rawKcal < KCAL_MIN
+      ? `Bu tarih için hesaplanan günlük kalori ${c.rawKcal} kcal çıkıyor; bu mümkün olmadığı için en düşük teknik sınır olan ${KCAL_MIN} kcal yazıldı. Bu tarihe yetişilemez.`
+      : `Tarihe yetişmek için günlük ${c.rawKcal} kcal gerekirdi; en yüksek teknik sınır olan ${KCAL_MAX} kcal yazıldı. Bu tarihe yetişilemez.`);
+    if (c.veryLow) w.push(`Günlük ${c.kcal} kcal çok düşük: uzun süre sürdürmek sağlığa zarar verebilir; doktor ya da diyetisyen gözetiminde uygula.`);
+    else if (c.belowBmr) w.push(`Günlük ${c.kcal} kcal, tahmini bazal metabolizma hızının (${c.bmr} kcal) altında.`);
+    if (c.aggressive) w.push(`Tarih için gereken hız haftada ${f(c.needed)} kg; önerilen en çok ${f(c.safeRate)} kg/hafta. Tarihi uzatmayı düşün.`);
+    return w;
   }
 
   /* ---------- protein dağılımı ---------- */
@@ -268,5 +285,5 @@
     return [headers, ...rows].map(r => r.map(cell).join(sep)).join('\r\n') + '\r\n';
   }
 
-  return { CHK, readiness, readinessAdvice, deload, weightGoal, calorieAdjust, bodyFatBmr, weeklyCalorieReview, proteinPlan, cardioStat, cardioFields, cardioDistance, cardioBurn, cardioEstimate, CARDIO, CARDIO_DETAIL, CARDIO_DEFAULT_SPEED, toCsv, parseRest, PRO_RANGE };
+  return { CHK, readiness, readinessAdvice, deload, weightGoal, calorieAdjust, calorieWarnings, KCAL_MIN, KCAL_MAX, bodyFatBmr, weeklyCalorieReview, proteinPlan, cardioStat, cardioFields, cardioDistance, cardioBurn, cardioEstimate, CARDIO, CARDIO_DETAIL, CARDIO_DEFAULT_SPEED, toCsv, parseRest, PRO_RANGE };
 });
